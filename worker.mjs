@@ -1325,6 +1325,55 @@ function catI18n(cat) {
   return { slug, en: String(cat || 'Hair Accessories') };
 }
 
+// 2026-11-30 SEO 修复④：分类页 FAQ 工厂（与页面可见 FAQ 一致）
+function CATEGORY_FAQS(ci) {
+  const c = ci.en.toLowerCase();
+  return [
+    ['Do you offer low MOQ wholesale for ' + c + '?',
+     'Yes. LUNMONT supports small-batch trial orders for ' + c + '. Send us the SKUs and quantities you need and we will confirm MOQ and price.'],
+    ['Can I get custom colors or private-label packaging?',
+     'Custom colors, finishes and packaging are available for ' + c + '. Share reference images or specifications and we will confirm feasibility before production.'],
+    ['Where do you ship ' + c + ' from?',
+     'All orders ship from Yiwu, Zhejiang, China. We can quote by sea, air or express based on your destination.'],
+    ['How do I request a quotation?',
+     'Use the contact form or WhatsApp on our homepage, or email us with item numbers, target quantity and destination port. We reply within 24 hours.']
+  ];
+}
+
+// 2026-11-30 SEO 修复④：每个分类的专属 Buying Guide 段落（独特内容，防薄页）
+const CATEGORY_GUIDE = {
+  '醋酸发夹': [
+    'Acetate hair clips are our core product line. Each clip is cut from cellulose acetate sheet — a plant-based, biodegradable material sourced mainly from Italy — then tumbled for hours to achieve the glass-like gloss you see in the photos. Compared with injection-molded plastic claws, acetate clips are heavier in hand, more color-transparent, and will not yellow or snap along a weld line.',
+    'For wholesale buyers, the practical difference shows up on the shelf: acetate reads as a premium hair accessory at retail, supporting a higher selling price than commodity claw clips. Our acetate range covers matte tortoise, glossy tortoise, solid candy colors, marble swirls and printed finishes, in claw sizes from mini bang clips (4 cm) to large updo sharks (13 cm).',
+    'When choosing SKUs for your market, note that Europe and North America favor larger 11–13 cm claw clips for updos and thicker hair, while Asian retail moves more 6–9 cm mid-size clips and mini sets. We can mix container orders across all sizes and colors with a low MOQ per design, so you can test the assortment before committing.'
+  ],
+  '经典发夹': [
+    'Our classic hair clips cover the everyday workhorse styles that reorder steadily: metal alligator clips, snap clips, sectioning pins, duckbill clips and simple slide combs. These are the SKUs salons, cosmetics chains and value retailers restock every season.',
+    'Construction matters here. Each metal clip uses spring steel with triple electroplating (copper-nickel-chrome) for rust resistance, and the dipped plastic tips on salon pins are heat-sealed so they will not slip during wet combing. Snap clips are rated for thousands of open-close cycles.',
+    'Bulk buyers usually order classic clips in carded retail sets — 12, 24 or 50 pieces per card — or in loose poly bags for repackaging. Custom card printing with your logo is available from moderate MOQ, and we ship mixed colorways in the same carton.'
+  ],
+  '珍珠系列': [
+    'Pearl hair accessories combine our metal and acetate base components with freshwater-style pearls set by hand or machine, depending on the design. The range includes pearl-cream claw clips, pearl-studded headbands, bridal hair pins and ponytail wraps.',
+    'Pearl quality is the number-one complaint buyers hear from their customers, so we use ABS shell pearls with a uniform coating and reinforced center holes that will not crack during setting. Wedding and boutique buyers can specify cream, white or ivory tones matched to a sample.',
+    'This line performs well for bridal, church, holiday-gift and formal-wear markets. Mixed pearl assortments ship from Yiwu with the same low-MOQ flexibility as our clip lines.'
+  ],
+  '金属抓夹': [
+    'Metal claw clips are made from stamped steel or zinc alloy with a polished, plated or powder-coated finish, then fitted with a high-tension spring. They hold heavy or thick hair far more securely than same-size plastic claws and are the go-to choice for the professional salon section.',
+    'We control two details that decide repeat orders in this category: spring tension (we supply soft, medium and hard springs so retailers can match regional hair types) and edge finishing (rolled edges prevent scratching during use and shipping).',
+    'Custom plating in gold, gunmetal, matte black and rose gold is available, with laser logo engraving on request. Metal claws ship assembled in individual poly bags or blister cards.'
+  ],
+  '流行配饰': [
+    'This line tracks fast-moving fashion demand: satin scrunchies, wide headbands, banana clips, claw sets, ribbon bows and seasonal prints. Styles refresh with the fashion calendar, and we release new designs from Yiwu market intelligence every month.',
+    'Trend items are high-turn, low-ticket accessories that drive basket size at checkout — the reason boutique chains and marketplace sellers keep stocking them. Our satin scrunchies are cut from double-layer sand-washed silk-like fabric with no raw seam, and printed patterns use color-fast sublimation.',
+    'Because fashion cycles are short, we keep stocked capacity for rapid reorder — popular SKUs ship within 7–15 days — and support small trial quantities so you can test new designs without dead-stock risk.'
+  ],
+  '其他': [
+    'Beyond hair accessories, our Yiwu sourcing network supplies related fashion-accessory categories on the same export service: hair-care tools, compact mirrors, cosmetic bags and small seasonal items. If you are consolidating a mixed container from Yiwu, we can source and quality-check these lines together with your main order.',
+    'Everything runs through the same process — sample confirmation, inline inspection before packing, and export documentation from Yiwu. Send us a reference photo or a link and we will quote with landed-cost options.',
+    'Customization is available on most items: color, material, packaging and logo. Trial orders are welcome for any SKU in this section.'
+  ]
+};
+
 async function ensureProductSeo(env) {
   await env.DB.prepare(PRODUCT_SEO_SCHEMA).run();
 }
@@ -1357,11 +1406,11 @@ function seoPageHead(title, desc, canonical, extraSchema, opts) {
   // 2026-11-23 SEO 补齐：og 完整套件（og:image/site_name/locale）+ twitter:image + robots 显式声明。
   // opts: { ogImage, ogType } —— PDP 用 product + 产品图，分类页用 first 产品图。
   const o = opts || {};
-  const ogImg = o.ogImage
-    ? '<meta property="og:image" content="' + escHtml(o.ogImage) + '">\n' +
+  // 2026-11-30 SEO 修复：产品图缺失时 og 兜底品牌图，绝不引用已下线的旧 SKU 图
+  const ogSrc = o.ogImage || (SEO_ORIGIN + '/assets/brand-hero.jpg');
+  const ogImg = '<meta property="og:image" content="' + escHtml(ogSrc) + '">\n' +
       '<meta property="og:image:alt" content="' + escHtml(o.ogImageAlt || title) + '">\n' +
-      '<meta name="twitter:image" content="' + escHtml(o.ogImage) + '">\n'
-    : '';
+      '<meta name="twitter:image" content="' + escHtml(ogSrc) + '">\n';
   return '<!doctype html>\n<html lang="en">\n<head>\n' +
     '<meta charset="utf-8">\n<meta name="viewport" content="width=device-width,initial-scale=1">\n' +
     '<meta name="robots" content="index,follow">\n' +
@@ -1555,16 +1604,7 @@ async function renderCategoryPage(env, slug) {
   const desc = ('Wholesale ' + ci.en + ' from LUNMONT, a Yiwu hair accessories supplier. ' +
     'Browse ' + (rows.results || []).length + ' designs with low MOQ and custom options. Request a quote.').slice(0, 160);
   // 2026-11-23 SEO 补齐：分类页 FAQ（与 FAQPage Schema 一致）
-  const catFaqs = [
-    ['Do you offer low MOQ wholesale for ' + ci.en.toLowerCase() + '?',
-     'Yes. LUNMONT supports small-batch trial orders for ' + ci.en.toLowerCase() + '. Send us the SKUs and quantities you need and we will confirm MOQ and price.'],
-    ['Can I get custom colors or private-label packaging?',
-     'Custom colors, finishes and packaging are available for ' + ci.en.toLowerCase() + '. Share reference images or specifications and we will confirm feasibility before production.'],
-    ['Where do you ship ' + ci.en.toLowerCase() + ' from?',
-     'All orders ship from Yiwu, Zhejiang, China. We can quote by sea, air or express based on your destination.'],
-    ['How do I request a quotation?',
-     'Use the contact form or WhatsApp on our homepage, or email us with item numbers, target quantity and destination port. We reply within 24 hours.']
-  ];
+  const catFaqs = CATEGORY_FAQS(ci);
   const schema = {
     '@context': 'https://schema.org', '@graph': [
       { '@type': 'CollectionPage', '@id': canonical + '#page', name: ci.en, description: desc, url: canonical },
@@ -1599,13 +1639,19 @@ async function renderCategoryPage(env, slug) {
     ' designs. Low MOQ, custom colors and worldwide export from Yiwu, China.</p>' +
     '<div class="grid">' + cards + '</div>' +
     '<h2>Buying Guide</h2>' +
+    ((CATEGORY_GUIDE[catKey] || []).map(par => '<p>' + par + '</p>')).join('') +
+    '<h2>Why Source From LUNMONT</h2>' +
     '<p>LUNMONT is a Yiwu-based manufacturer and wholesale supplier of hair accessories. ' +
     'We support small-batch orders, custom designs and export shipping. Use the filters on our ' +
     'main site to narrow by style, size and color, or contact us with a SKU list for a quote.</p>' +
+    (Object.keys(CATEGORY_I18N).filter(k2 => k2 !== catKey).slice(0, 5).length
+      ? '<p>Other collections: ' + Object.keys(CATEGORY_I18N).filter(k2 => k2 !== catKey).slice(0, 5)
+          .map(k2 => '<a href="/c/' + CATEGORY_I18N[k2].slug + '/">' + escHtml(CATEGORY_I18N[k2].en) + '</a>').join(' · ') + '</p>'
+      : '') +
     '<h2>FAQ</h2>' + catFaqs.map(f =>
       '<div class="faq"><h3>' + escHtml(f[0]) + '</h3><p>' + escHtml(f[1]) + '</p></div>').join('') +
-    // 首页筛选深链（与首页 ↗ 互链成闭环）：?cat= 会被首页 queryToFilters 回填
-    '<a class="cta alt" href="/?cat=' + encodeURIComponent(catKey) + '">Browse &amp; filter ' +
+    // 2026-11-30 SEO 修复③：中文参数深链不再暴露给爬虫，改指首页产品区
+    '<a class="cta alt" href="/#products">Browse &amp; filter all ' +
     escHtml(ci.en) + ' on our site</a>' +
     '<a class="cta" href="/#contact">Request a Quote</a>';
   return new Response(seoPageHead(title, desc, canonical, schema, { ogImage: firstImg || undefined }) + body + seoPageFoot(), {
@@ -1640,7 +1686,10 @@ async function renderSitemap(env) {
   const seoBySku = {};
   for (const s of (seoRows.results || [])) if (s.sku) seoBySku[s.sku] = s;
   for (const p of (rows.results || [])) cats.push('/p/' + encodeURIComponent(productSlug(p, seoBySku[p.sku])) + '/');
+  // 2026-11-30 SEO 修复：URL 去重（sitemap 不允许重复 <loc>）
+  const seenUrl = new Set();
   for (const u of cats) {
+    if (seenUrl.has(u)) continue; seenUrl.add(u);
     xml += '  <url><loc>' + SEO_ORIGIN + u + '</loc><changefreq>weekly</changefreq><priority>0.7</priority></url>\n';
   }
   xml += '</urlset>\n';
@@ -1718,11 +1767,18 @@ export default {
         }
         const pm = path.match(/^\/p\/([^\/]+)\/?$/);
         if (pm) {
+          // 2026-11-30 SEO 修复：无尾斜杠 301 到 canonical 口径 /p/xxx/
+          if (!path.endsWith('/')) {
+            return new Response(null, { status: 301, headers: { 'Location': path + '/', 'Cache-Control': 'public, max-age=3600' } });
+          }
           const r = await renderProductPage(env, decodeURIComponent(pm[1]));
           if (r) return method === 'HEAD' ? new Response(null, { status: 200, headers: r.headers }) : r;
         }
         const cm = path.match(/^\/c\/([^\/]+)\/?$/);
         if (cm) {
+          if (!path.endsWith('/')) {
+            return new Response(null, { status: 301, headers: { 'Location': path + '/', 'Cache-Control': 'public, max-age=3600' } });
+          }
           const r = await renderCategoryPage(env, decodeURIComponent(cm[1]));
           if (r) return method === 'HEAD' ? new Response(null, { status: 200, headers: r.headers }) : r;
         }
