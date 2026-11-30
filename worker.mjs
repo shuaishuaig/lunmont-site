@@ -1220,6 +1220,34 @@ async function saveVersion(env, content, note, locale = LOCALE) {
 }
 
 // 草稿/发布的内容校验比旧 /content 更严：key 必须在默认文案白名单内，防止写入任意键。
+// 2026-11-30 全站可编辑化：静态页元素键（打键脚本 tools/_rekey_static_pages.py 产出）
+const PAGE_KEY_RE = /^(about|factory|certificates|blog|privacy|terms|return)_\d+_[a-z0-9]+$/;
+
+// SSR 注入：把 D1 内容写进静态 HTML 的 [data-ck] 元素（访客与爬虫直出可见，
+// 编辑保存即时全站生效，无需重新部署）。只替换 map 里存在且页面含该键的元素。
+const STATIC_PAGE_HTML = /^\/(about|factory|certificates|blog|privacy|terms|return)(\/[\w-]+)*\/?$/;
+let _ssrCache = { map: null, ts: 0 };
+async function ssrContentMap(env) {
+  const now = Date.now();
+  if (_ssrCache.map && now - _ssrCache.ts < 30000) return _ssrCache.map;
+  let map = {};
+  try { map = await readContentMap(env, 'base'); } catch (e) { map = {}; }
+  _ssrCache = { map: map, ts: now };
+  return map;
+}
+function escRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+function injectCk(html, map) {
+  for (const k of Object.keys(map)) {
+    if (k.indexOf('cx_') === 0 || (!PAGE_KEY_RE.test(k) && !/^(nav_|foot_)/.test(k))) continue;
+    if (html.indexOf('data-ck="' + k + '"') < 0) continue;
+    const val = String(map[k] == null ? '' : map[k])
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const re = new RegExp('(<([a-z0-9]+)[^>]*data-ck="' + escRe(k) + '"[^>]*>)([\\s\\S]*?)(<\\/\\2>)', 'i');
+    html = html.replace(re, function (m0, open, tag, inner, close) { return open + val + close; });
+  }
+  return html;
+}
+
 function cleanContentInput(c) {
   if (!c || typeof c !== 'object' || Array.isArray(c)) return null;
   const allowed = Object.keys(DEFAULT_CONTENT);
@@ -1228,7 +1256,8 @@ function cleanContentInput(c) {
   const clean = {};
   for (const k of keys) {
     // cx_ 前缀 = 区块布局的自定义区块文案（2026-11-26），不在默认白名单也放行
-    if (!/^[a-z0-9_]{1,40}$/.test(k) || (allowed.indexOf(k) < 0 && k.indexOf('cx_') !== 0)) return null;
+    // 静态页键（2026-11-30 全站可编辑化）：about_01_p / privacy_12_li 等页面级元素键
+    if (!/^[a-z0-9_]{1,40}$/.test(k) || (allowed.indexOf(k) < 0 && k.indexOf('cx_') !== 0 && !PAGE_KEY_RE.test(k))) return null;
     if (typeof c[k] !== 'string') return null;
     clean[k] = c[k].slice(0, MAX_CONTENT_VALUE);
   }
@@ -1800,8 +1829,12 @@ export default {
           const html = await res.text();
           const hHtml = new Headers(res.headers);
           hHtml.set('Content-Type', 'text/html; charset=utf-8');
+          // 2026-11-30 全站可编辑化：静态页 [data-ck] 元素注入 D1 内容（SSR 直出）
+          if (STATIC_PAGE_HTML.test(path)) {
+            try { html = injectCk(html, await ssrContentMap(env)); } catch (e) { /* 注入失败原样返回 */ }
+          }
           if (!html.includes('/i18n.js')) {
-            const injected = html.replace('</body>', '<script src="/i18n.js?v=20261130c" defer></script></body>');
+            const injected = html.replace('</body>', '<script src="/i18n.js?v=20261130d" defer></script></body>');
             return new Response(injected, { status: 200, headers: hHtml });
           }
           return new Response(html, { status: 200, headers: hHtml });
