@@ -5,7 +5,7 @@
 // 关键：门禁在服务端 —— 所有写接口不论走哪个前端都先过 checkAdmin，
 // 前端登录只决定「能不能拿到输入框」，绝不承担鉴权职责。
 
-// build-tag: 2026-11-30 all-pages-es
+// build-tag: 2026-11-30 all-pages-es canonical-www-v1
 const MAX_IMAGE = 700000; // dataURL char cap, keeps request body < 1MiB
 const MAX_CONTENT_VALUE = 4000;
 
@@ -202,7 +202,8 @@ const PAGE = 'home';
 const LOCALE = 'base';
 const LOCALES = ['en', 'zh', 'es'];
 // 西语兜底译文：D1 没有 es 行时展示这里；管理员保存的 es 行优先。
-const ES_CONTENT = {"nav_brand":"LUNMONT","nav_products":"Productos","nav_contact":"Contacto","hero_kicker":"ACCESORIOS PARA EL CABELLO · MAYOREO","hero_title":"Pinzas y accesorios para el cabello\nMayoreo desde Yiwu","hero_sub":"Pinzas de acetato · Mayoreo · OEM y ODM · Envío global","hero_cta":"Solicitar cotización","stat1_label":"Productos","stat2_num":"MOQ bajo","stat2_label":"Pedidos flexibles","stat3_num":"Exportación","stat3_label":"Exportación directa","products_kicker":"COLECCIONES","products_title":"Colecciones de productos","empty_text":"Aún no hay productos. Ingresa al «Modo administración» y sube las imágenes de tus productos para generar las tarjetas automáticamente.","admin_title":"Subir imágenes de productos","admin_hint":"Al seleccionar imágenes se comprimen y se generan las tarjetas de producto automáticamente. Puedes seleccionar varias y subirlas a la vez. El nombre del producto es opcional; la categoría determina la clasificación de la tarjeta.","contact_kicker":"CONTACTO","contact_title":"Pedidos personalizados y de mayoreo bienvenidos","contact_sub":"Yiwu Cenova Import and Export Co., Ltd. · Yiwu, Zhejiang","contact_email":"lunmontfa@gmail.com","footer_left":"© 2026 LUNMONT · Yiwu Cenova Import and Export Co., Ltd.","footer_right":"MAYOREO DE ACCESORIOS PARA EL CABELLO","seo_title":"Fabricante de pinzas y accesorios para el cabello | LUNMONT","seo_desc":"LUNMONT es un fabricante de pinzas y accesorios para el cabello en Yiwu que ofrece pinzas de acetato, pinzas de garra y pedidos de mayoreo personalizados con MOQ bajo. Solicita una cotización hoy.","filter_all":"Todos","form_title":"Enviar consulta","form_name":"Nombre","form_contact":"Correo electrónico o WhatsApp","form_msg":"N.º de artículo, cantidad, puerto de destino","form_submit":"Enviar consulta","wa_btn":"Consultar por WhatsApp","wa_phone":"8618268820516","foot_about":"Nosotros","foot_factory":"Fábrica","foot_certificates":"Certificados","foot_privacy":"Política de privacidad","foot_returns":"Devoluciones","foot_terms":"Términos del servicio"};
+const ES_CONTENT = {"nav_brand":"LUNMONT","nav_products":"Productos","nav_contact":"Contacto","hero_kicker":"ACCESORIOS PARA EL CABELLO · MAYOREO","hero_title":"Pinzas y accesorios para el cabello
+Mayoreo desde Yiwu","hero_sub":"Pinzas de acetato · Mayoreo · OEM y ODM · Envío global","hero_cta":"Solicitar cotización","stat1_label":"Productos","stat2_num":"MOQ bajo","stat2_label":"Pedidos flexibles","stat3_num":"Exportación","stat3_label":"Exportación directa","products_kicker":"COLECCIONES","products_title":"Colecciones de productos","empty_text":"Aún no hay productos. Ingresa al «Modo administración» y sube las imágenes de tus productos para generar las tarjetas automáticamente.","admin_title":"Subir imágenes de productos","admin_hint":"Al seleccionar las imágenes se comprimen y se generan las tarjetas de producto automáticamente; puedes seleccionar varias y subirlas en una sola vez. El nombre del producto es opcional; la categoría determina la clasificación de la tarjeta.","contact_kicker":"CONTACTO","contact_title":"Pedidos personalizados y de mayoreo bienvenidos","contact_sub":"Yiwu Cenova Import and Export Co., Ltd. · Yiwu, Zhejiang","contact_email":"lunmontfa@gmail.com","footer_left":"© 2026 LUNMONT · Yiwu Cenova Import and Export Co., Ltd.","footer_right":"MAYOREO DE ACCESORIOS PARA EL CABELLO","seo_title":"Fabricante de pinzas y accesorios para el cabello | LUNMONT","seo_desc":"LUNMONT es un fabricante de pinzas y accesorios para el cabello en Yiwu que ofrece pinzas de acetato, pinzas de garra y pedidos de mayoreo personalizados con MOQ bajo. Solicita una cotización hoy.","filter_all":"Todos","form_title":"Enviar consulta","form_name":"Nombre","form_contact":"Correo electrónico o WhatsApp","form_msg":"N.º de artículo, cantidad, puerto de destino","form_submit":"Enviar consulta","wa_btn":"Consultar por WhatsApp","wa_phone":"8618268820516","foot_about":"Nosotros","foot_factory":"Fábrica","foot_certificates":"Certificados","foot_privacy":"Política de privacidad","foot_returns":"Devoluciones","foot_terms":"Términos del servicio"};
 const I18N_SCHEMA = `CREATE TABLE IF NOT EXISTS site_content_i18n (
   locale TEXT NOT NULL,
   key TEXT NOT NULL,
@@ -1592,6 +1593,9 @@ export default {
     // 2026-11-25 修复：301 只重定向 GET/HEAD。POST 走 301 会跨源（lunmont.com→www），
     // 重定向响应无 CORS 头 → 浏览器 fetch 直接抛网络错误（admin 登录"网络异常"根因）。
     // POST/PUT 等 API 请求不会被搜索引擎索引，放行不重定向无 SEO 损失。
+    // ⚠️ 2026-11-30：必须在 wrangler.jsonc 开 assets.run_worker_first=true。
+    // 默认 CF Assets 先返回静态 HTML，apex 根路径不会经过这段 301 → 页面留在 lunmont.com，
+    // 页内 /api/* 又被这里 301 到 www 且无 CORS → fetch 全挂，页面停在硬编码旧文案。
     const host = (url.hostname || '').toLowerCase();
     if ((method === 'GET' || method === 'HEAD') && (host === 'lunmont.com' || host === 'lunmont.asia')) {
       const canonical = new URL(request.url);
