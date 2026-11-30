@@ -198,9 +198,9 @@ const VERSIONS_SCHEMA = `CREATE TABLE IF NOT EXISTS content_versions (
 )`;
 const PAGE = 'home';
 // 'base' = 历史单语主表（site_content），保持兼容：老工具不传 lang 时行为完全不变。
-// en/zh/ru = 独立 i18n 行，编辑某语言绝不覆盖其它语言或主表原文。
+// en/zh/es = 独立 i18n 行，编辑某语言绝不覆盖其它语言或主表原文。
 const LOCALE = 'base';
-const LOCALES = ['en', 'zh', 'ru'];
+const LOCALES = ['en', 'zh', 'es'];
 const I18N_SCHEMA = `CREATE TABLE IF NOT EXISTS site_content_i18n (
   locale TEXT NOT NULL,
   key TEXT NOT NULL,
@@ -233,7 +233,7 @@ function deriveLocaleValue(v, loc) {
   let en = parts[0], zh = parts[parts.length - 1];
   if (cjk.test(en) && !cjk.test(zh)) { const t = en; en = zh; zh = t; }
   if (loc === 'zh') return cjk.test(zh) ? zh : zh;
-  if (loc === 'ru') return en;         // 暂无俄语源，回退英文，绝不编造译文
+  if (loc === 'es') return en;         // 暂无西语源，回退英文，绝不编造译文
   return en;
 }
 
