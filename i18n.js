@@ -3,6 +3,9 @@
 (function () {
   var KEY = 'lm_display_lang';
   var LANGS = ['en', 'zh', 'es'];
+  var DICT = {};
+  var OBSERVING = false;
+  var timer = null;
 
   function read(key) { try { return localStorage.getItem(key) || ''; } catch (e) { return ''; } }
   function write(key, val) { try { localStorage.setItem(key, val); } catch (e) {} }
@@ -55,7 +58,7 @@
   }
 
   function applyText(dict) {
-    var skip = 'script,style,noscript,template,svg,[data-no-i18n],[data-content-key],[contenteditable="true"],#lmLangSwitch';
+    var skip = 'script,style,noscript,template,svg,[data-no-i18n],[data-content-key],[contenteditable="true"],#lmLangSwitch,#langSwitch';
     var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
       acceptNode: function (n) {
         var p = n.parentElement;
@@ -68,7 +71,8 @@
       var raw = node.nodeValue || '';
       var key = raw.trim();
       if (!key || !dict[key]) continue;
-      node.nodeValue = (raw.match(/^\s*/) || [''])[0] + dict[key] + (raw.match(/\s*$/) || [''])[0];
+      var replacement = (raw.match(/^\s*/) || [''])[0] + dict[key] + (raw.match(/\s*$/) || [''])[0];
+      if (node.nodeValue !== replacement) node.nodeValue = replacement;
     }
     ['placeholder', 'title', 'aria-label', 'alt'].forEach(function (attr) {
       var nodes = document.querySelectorAll('[' + attr + ']');
@@ -76,14 +80,23 @@
         var el = nodes[i];
         if (el.closest(skip)) continue;
         var v = el.getAttribute(attr) || '';
-        if (dict[v]) el.setAttribute(attr, dict[v]);
+        if (dict[v] && el.getAttribute(attr) !== dict[v]) el.setAttribute(attr, dict[v]);
       }
     });
-    if (dict[document.title]) document.title = dict[document.title];
+    if (dict[document.title] && document.title !== dict[document.title]) document.title = dict[document.title];
     var m = document.querySelector('meta[name="description"]');
-    if (m && dict[m.content]) m.content = dict[m.content];
+    if (m && dict[m.content] && m.content !== dict[m.content]) m.content = dict[m.content];
     var og = document.querySelector('meta[property="og:description"]');
-    if (og && dict[og.content]) og.content = dict[og.content];
+    if (og && dict[og.content] && og.content !== dict[og.content]) og.content = dict[og.content];
+  }
+
+  function observe() {
+    if (OBSERVING || !window.MutationObserver) return;
+    OBSERVING = true;
+    new MutationObserver(function () {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(function () { applyText(DICT); }, 120);
+    }).observe(document.body, { childList: true, subtree: true, characterData: true });
   }
 
   function init() {
@@ -91,9 +104,13 @@
     document.documentElement.lang = lang === 'zh' ? 'zh-CN' : lang;
     switcher(lang);
     if (lang !== 'es') return;
-    fetch('/i18n/es.json', { credentials: 'same-origin' })
+    fetch('/i18n/es.json?v=20261130b', { credentials: 'same-origin' })
       .then(function (r) { return r.ok ? r.json() : {}; })
-      .then(function (d) { applyText((d && d.strings) || {}); })
+      .then(function (d) {
+        DICT = (d && d.strings) || {};
+        applyText(DICT);
+        observe();
+      })
       .catch(function () {});
   }
 
