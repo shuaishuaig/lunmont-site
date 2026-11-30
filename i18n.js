@@ -59,6 +59,8 @@
 
   function applyText(dict) {
     var skip = 'script,style,noscript,template,svg,[data-no-i18n],[data-content-key],[contenteditable="true"],#lmLangSwitch,#langSwitch';
+    var isZh = currentLang() === 'zh';
+    var cjk = /[\u4e00-\u9fff]/;
     var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
       acceptNode: function (n) {
         var p = n.parentElement;
@@ -70,9 +72,21 @@
       var node = walker.currentNode;
       var raw = node.nodeValue || '';
       var key = raw.trim();
-      if (!key || !dict[key]) continue;
-      var replacement = (raw.match(/^\s*/) || [''])[0] + dict[key] + (raw.match(/\s*$/) || [''])[0];
-      if (node.nodeValue !== replacement) node.nodeValue = replacement;
+      if (!key) continue;
+      if (dict[key]) {
+        var replacement = (raw.match(/^\s*/) || [''])[0] + dict[key] + (raw.match(/\s*$/) || [''])[0];
+        if (node.nodeValue !== replacement) node.nodeValue = replacement;
+      } else if (isZh && cjk.test(key) && key.indexOf('/') >= 0) {
+        // 「English / 中文」双语同行节点：中文模式取中文段
+        var parts = key.split(/\s*\/\s*/).filter(Boolean);
+        var zhPart = null;
+        for (var pi = parts.length - 1; pi >= 0; pi--) {
+          if (cjk.test(parts[pi])) { zhPart = parts[pi]; break; }
+        }
+        if (zhPart && zhPart !== key) {
+          node.nodeValue = (raw.match(/^\s*/) || [''])[0] + zhPart + (raw.match(/\s*$/) || [''])[0];
+        }
+      }
     }
     ['placeholder', 'title', 'aria-label', 'alt'].forEach(function (attr) {
       var nodes = document.querySelectorAll('[' + attr + ']');
@@ -103,8 +117,11 @@
     var lang = currentLang();
     document.documentElement.lang = lang === 'zh' ? 'zh-CN' : lang;
     switcher(lang);
-    if (lang !== 'es') return;
-    fetch('/i18n/es.json?v=20261130c', { credentials: 'same-origin' })
+    // 2026-11-30：中文/西语都走各自词典；英文是源语言无需翻译。
+    var DICT_URL = lang === 'es' ? '/i18n/es.json?v=20261130c'
+                 : lang === 'zh' ? '/i18n/zh.json?v=20261130c' : '';
+    if (!DICT_URL) return;
+    fetch(DICT_URL, { credentials: 'same-origin' })
       .then(function (r) { return r.ok ? r.json() : {}; })
       .then(function (d) {
         DICT = (d && d.strings) || {};
