@@ -104,7 +104,7 @@
     document.documentElement.lang = lang === 'zh' ? 'zh-CN' : lang;
     switcher(lang);
     if (lang !== 'es') return;
-    fetch('/i18n/es.json?v=20261130b', { credentials: 'same-origin' })
+    fetch('/i18n/es.json?v=20261130c', { credentials: 'same-origin' })
       .then(function (r) { return r.ok ? r.json() : {}; })
       .then(function (d) {
         DICT = (d && d.strings) || {};
