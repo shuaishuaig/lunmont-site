@@ -230,7 +230,9 @@ function localeOf(request) {
 function deriveLocaleValue(v, loc, key) {
   if (loc === 'base' || typeof v !== 'string') return v;
   const parts = v.split(/\s*\/\s*/).map(s => s.trim()).filter(Boolean);
-  if (parts.length < 2) return ES_CONTENT[key] || v;
+  // 2026-11-30 修复：西语兜底只许用于 es；zh/en 单语值原样返回，
+  // 否则中文页 hero 标题会显示西班牙语（ES_CONTENT 串语言 bug）。
+  if (parts.length < 2) return loc === 'es' ? (ES_CONTENT[key] || v) : v;
   const cjk = /[\u4e00-\u9fff]/;
   let en = parts[0], zh = parts[parts.length - 1];
   if (cjk.test(en) && !cjk.test(zh)) { const t = en; en = zh; zh = t; }
