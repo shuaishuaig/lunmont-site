@@ -5,7 +5,7 @@
 // 关键：门禁在服务端 —— 所有写接口不论走哪个前端都先过 checkAdmin，
 // 前端登录只决定「能不能拿到输入框」，绝不承担鉴权职责。
 
-// build-tag: 2026-11-30 all-pages-es-clean canonical-www-v1
+// build-tag: 2026-11-30 all-pages-es-clean2 canonical-www-v1
 const MAX_IMAGE = 700000; // dataURL char cap, keeps request body < 1MiB
 const MAX_CONTENT_VALUE = 4000;
 
@@ -1641,7 +1641,7 @@ export default {
           const hHtml = new Headers(res.headers);
           hHtml.set('Content-Type', 'text/html; charset=utf-8');
           if (!html.includes('/i18n.js')) {
-            const injected = html.replace('</body>', '<script src="/i18n.js?v=20261130b" defer></script></body>');
+            const injected = html.replace('</body>', '<script src="/i18n.js?v=20261130c" defer></script></body>');
             return new Response(injected, { status: 200, headers: hHtml });
           }
           return new Response(html, { status: 200, headers: hHtml });
