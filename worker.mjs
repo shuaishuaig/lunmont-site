@@ -5,7 +5,7 @@
 // 关键：门禁在服务端 —— 所有写接口不论走哪个前端都先过 checkAdmin，
 // 前端登录只决定「能不能拿到输入框」，绝不承担鉴权职责。
 
-// build-tag: 2026-11-26 layout-blocks-facets
+// build-tag: 2026-11-30 all-pages-es
 const MAX_IMAGE = 700000; // dataURL char cap, keeps request body < 1MiB
 const MAX_CONTENT_VALUE = 4000;
 
@@ -201,6 +201,8 @@ const PAGE = 'home';
 // en/zh/es = 独立 i18n 行，编辑某语言绝不覆盖其它语言或主表原文。
 const LOCALE = 'base';
 const LOCALES = ['en', 'zh', 'es'];
+// 西语兜底译文：D1 没有 es 行时展示这里；管理员保存的 es 行优先。
+const ES_CONTENT = {"nav_brand":"LUNMONT","nav_products":"Productos","nav_contact":"Contacto","hero_kicker":"ACCESORIOS PARA EL CABELLO · MAYOREO","hero_title":"Pinzas y accesorios para el cabello\nMayoreo desde Yiwu","hero_sub":"Pinzas de acetato · Mayoreo · OEM y ODM · Envío global","hero_cta":"Solicitar cotización","stat1_label":"Productos","stat2_num":"MOQ bajo","stat2_label":"Pedidos flexibles","stat3_num":"Exportación","stat3_label":"Exportación directa","products_kicker":"COLECCIONES","products_title":"Colecciones de productos","empty_text":"Aún no hay productos. Ingresa al «Modo administración» y sube las imágenes de tus productos para generar las tarjetas automáticamente.","admin_title":"Subir imágenes de productos","admin_hint":"Al seleccionar imágenes se comprimen y se generan las tarjetas de producto automáticamente. Puedes seleccionar varias y subirlas a la vez. El nombre del producto es opcional; la categoría determina la clasificación de la tarjeta.","contact_kicker":"CONTACTO","contact_title":"Pedidos personalizados y de mayoreo bienvenidos","contact_sub":"Yiwu Cenova Import and Export Co., Ltd. · Yiwu, Zhejiang","contact_email":"lunmontfa@gmail.com","footer_left":"© 2026 LUNMONT · Yiwu Cenova Import and Export Co., Ltd.","footer_right":"MAYOREO DE ACCESORIOS PARA EL CABELLO","seo_title":"Fabricante de pinzas y accesorios para el cabello | LUNMONT","seo_desc":"LUNMONT es un fabricante de pinzas y accesorios para el cabello en Yiwu que ofrece pinzas de acetato, pinzas de garra y pedidos de mayoreo personalizados con MOQ bajo. Solicita una cotización hoy.","filter_all":"Todos","form_title":"Enviar consulta","form_name":"Nombre","form_contact":"Correo electrónico o WhatsApp","form_msg":"N.º de artículo, cantidad, puerto de destino","form_submit":"Enviar consulta","wa_btn":"Consultar por WhatsApp","wa_phone":"8618268820516","foot_about":"Nosotros","foot_factory":"Fábrica","foot_certificates":"Certificados","foot_privacy":"Política de privacidad","foot_returns":"Devoluciones","foot_terms":"Términos del servicio"};
 const I18N_SCHEMA = `CREATE TABLE IF NOT EXISTS site_content_i18n (
   locale TEXT NOT NULL,
   key TEXT NOT NULL,
@@ -225,15 +227,15 @@ function localeOf(request) {
 }
 // 老数据多是「English / 中文」同行存放；没有该语言行时按此拆分兜底，
 // 不写回主表、不改历史数据，只用于展示与编辑器的初始值。
-function deriveLocaleValue(v, loc) {
+function deriveLocaleValue(v, loc, key) {
   if (loc === 'base' || typeof v !== 'string') return v;
   const parts = v.split(/\s*\/\s*/).map(s => s.trim()).filter(Boolean);
-  if (parts.length < 2) return v;
+  if (parts.length < 2) return ES_CONTENT[key] || v;
   const cjk = /[\u4e00-\u9fff]/;
   let en = parts[0], zh = parts[parts.length - 1];
   if (cjk.test(en) && !cjk.test(zh)) { const t = en; en = zh; zh = t; }
-  if (loc === 'zh') return cjk.test(zh) ? zh : zh;
-  if (loc === 'es') return en;         // 暂无西语源，回退英文，绝不编造译文
+  if (loc === 'zh') return zh;
+  if (loc === 'es') return ES_CONTENT[key] || en;   // 兜底英文，绝不编造西语
   return en;
 }
 
@@ -1085,7 +1087,7 @@ async function readContentMap(env, locale = LOCALE) {
   const ir = await env.DB.prepare('SELECT key, value FROM site_content_i18n WHERE locale=?')
     .bind(locale).all();
   const c = {};
-  for (const k of Object.keys(base)) c[k] = deriveLocaleValue(base[k], locale);
+  for (const k of Object.keys(base)) c[k] = deriveLocaleValue(base[k], locale, k);
   for (const row of (ir.results || [])) c[row.key] = row.value;  // 已保存的译文优先
   return c;
 }
@@ -1628,6 +1630,20 @@ export default {
     // 没有 Access-Control-Allow-Origin 时 img 能显示但画布被污染，getImageData 全 0。
     if (!path.startsWith('/api/')) {
       const res = await env.ASSETS.fetch(request);
+      // 全站西语：所有静态 HTML 注入同一个 i18n.js；它有 #langSwitch 时自动跳过。
+      if (method !== 'HEAD' && res.status === 200 && !path.startsWith('/i18n/') &&
+          /text\/html/i.test(res.headers.get('Content-Type') || '')) {
+        try {
+          const html = await res.text();
+          const hHtml = new Headers(res.headers);
+          hHtml.set('Content-Type', 'text/html; charset=utf-8');
+          if (!html.includes('/i18n.js')) {
+            const injected = html.replace('</body>', '<script src="/i18n.js" defer></script></body>');
+            return new Response(injected, { status: 200, headers: hHtml });
+          }
+          return new Response(html, { status: 200, headers: hHtml });
+        } catch (e) { /* 注入失败保持原样 */ }
+      }
       const isImg = /\.(jpe?g|png|webp|gif|avif|svg)$/i.test(path);
       if (!isImg) {
         // 2026-11-23 SEO 补齐：CF assets 未命中会返回空 body 的 404，
