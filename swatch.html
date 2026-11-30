@@ -1,0 +1,644 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<!-- ================================================================
+     ⚠️ 冻结版 · 「色块 // 缩略图」独立商品展示页（2026-11-25 定格）
+     本文件是首页产品展示的独立定格版：单独成页，避免被后续修改。
+     规则：
+     1. 首页 index.html 的后续任何改动都不回灌到这里；本页也不再迭代。
+     2. 页面不加载 /api/content、/api/styles、/api/hero —— 文案与样式永久定格。
+     3. 唯一数据来源：GET /api/products?tier=auto（只读，与首页一致）。
+     ================================================================ -->
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>色块 // 缩略图 · 商品展示 | LUNMONT</title>
+<style>
+  :root{--ink:#0f0e0c;--muted:#7d7770;--paper:#fffdf9;--line:#e7e1d8;--accent:#9a7b4f}
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{background:var(--paper);color:var(--ink);font-family:"Noto Serif SC","Songti SC",Georgia,serif;line-height:1.7}
+  .sans{font-family:"PingFang SC","Microsoft YaHei",sans-serif}
+  img{display:block}
+  nav{display:flex;justify-content:space-between;align-items:center;padding:20px 6vw;border-bottom:1px solid var(--line);position:sticky;top:0;background:rgba(255,253,249,.92);backdrop-filter:blur(6px);z-index:9}
+  .logo{font-size:20px;letter-spacing:.4em;font-weight:600}
+  nav .links{font-size:13px;color:var(--muted);letter-spacing:.18em}
+  nav .links a{color:inherit;text-decoration:none;margin-left:26px;cursor:pointer}
+  nav .links a:hover{color:var(--ink)}
+  nav .links .cur{color:var(--accent)}
+  section{padding:8vh 6vw}
+  .sec-head{text-align:center;margin-bottom:52px}
+  .sec-head small{font-size:12px;letter-spacing:.5em;color:var(--accent)}
+  .sec-head h2{margin-top:14px;font-size:clamp(24px,3vw,34px);font-weight:600;letter-spacing:.15em}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:22px}
+  .card{position:relative;height:400px;overflow:hidden;background:#efe9df}
+  /* 只作用于卡片主图（:scope 直系子元素）—— 变体缩略图是同名后代 img，不能被一起放大 */
+  .card > img{width:100%;height:100%;object-fit:cover;transition:transform .6s ease;will-change:transform}
+  /* 悬停放大：跟随鼠标位置、适中 1.5×（不做二次请求）；body.zoooff 时整体关闭 */
+  body:not(.zoooff) .card:hover > img{transform:scale(1.5)}
+  .card .shade{position:absolute;inset:0;background:linear-gradient(180deg,transparent 55%,rgba(15,14,12,.62))}
+  .card .cap{position:absolute;left:22px;right:22px;bottom:20px;color:#fff}
+  .card .cap h3{font-size:18px;letter-spacing:.15em;font-weight:600}
+  .card .cap p{font-size:13px;color:#e8e2d8;letter-spacing:.08em;margin-top:3px}
+  /* ---- 变体（花色）条：一张卡 = 一个产品，卡内切换 SKU ---- */
+  .card .vstrip{position:absolute;left:0;right:0;bottom:86px;display:flex;align-items:center;gap:8px;
+    padding:0 20px;overflow-x:auto;scrollbar-width:none;z-index:2}
+  .card .vstrip::-webkit-scrollbar{display:none}
+  .card .vsw{flex:0 0 auto;width:32px;height:32px;border-radius:50%;border:1px solid rgba(255,255,255,.5);
+    background:#efe9df;padding:0;cursor:pointer;overflow:hidden;transition:transform .2s,box-shadow .2s}
+  .card .vsw img{width:100%;height:100%;object-fit:cover;display:block;transition:none;transform:none!important}
+  .card .vsw:hover{transform:translateY(-2px)}
+  .card .vsw.on{box-shadow:0 0 0 2px rgba(15,14,12,.55),0 0 0 3.5px #d9a441}
+  .card .vsw.dot{overflow:visible;background:transparent;border:0}
+  .card .vsw.dot span{display:block;width:100%;height:100%;border-radius:50%;
+    box-shadow:inset 0 0 0 1px rgba(255,255,255,.55);background:var(--c1,#ccc)}
+  .card .vsw.dot.pat span{background:repeating-conic-gradient(var(--c1,#ccc) 0 25%,var(--c2,#999) 25% 50%) 0 0/11px 11px}
+  .card .vmore{flex:0 0 auto;border:1px solid rgba(255,255,255,.5);background:rgba(15,14,12,.45);
+    color:#fff;font-size:11px;letter-spacing:.08em;padding:6px 10px;cursor:pointer;font-family:inherit}
+  .card .vmore:hover{background:rgba(15,14,12,.7)}
+  /* ---- 变体模式切换（工具栏内）---- */
+  .toolbar-v{display:inline-flex;border:1px solid var(--line);background:#fff}
+  .toolbar-v button{border:0;background:transparent;padding:7px 14px;font-size:12px;letter-spacing:.14em;
+    cursor:pointer;color:var(--muted);font-family:"PingFang SC","Microsoft YaHei",sans-serif;transition:.2s}
+  .toolbar-v button.on{background:var(--ink);color:#fff}
+  .zoomBtn{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);background:#fff;
+    padding:7px 13px;font-size:12px;letter-spacing:.12em;color:var(--muted);cursor:pointer;
+    font-family:"PingFang SC","Microsoft YaHei",sans-serif;transition:.2s}
+  .zoomBtn .dot{width:8px;height:8px;border-radius:50%;background:#cfc6b8;transition:.2s}
+  .zoomBtn.on{color:var(--ink);border-color:var(--accent)}
+  .zoomBtn.on .dot{background:var(--accent)}
+  .zoomBtn:hover{border-color:var(--accent)}
+  /* ---- 全部花色面板 ---- */
+  .vpanel{position:fixed;inset:0;background:rgba(20,18,14,.86);z-index:60;display:none;
+    align-items:center;justify-content:center;padding:5vh 4vw}
+  .vpanel.open{display:flex}
+  .vpanel-inner{background:#fffdf9;max-width:940px;width:100%;max-height:88vh;display:flex;flex-direction:column}
+  .vpanel-head{display:flex;align-items:center;gap:14px;padding:20px 24px 14px;border-bottom:1px solid var(--line)}
+  .vpanel-head h4{font-size:16px;letter-spacing:.05em;font-weight:600;flex:1}
+  .vpanel-head small{font-size:11px;letter-spacing:.16em;color:var(--muted)}
+  .vpanel-head button{border:1px solid var(--line);background:transparent;font-size:17px;width:32px;height:32px;
+    cursor:pointer;color:var(--muted)}
+  .vpanel-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:14px;padding:20px 24px;overflow-y:auto}
+  .vpanel-item{cursor:pointer;position:relative}
+  .vpanel-item .im{aspect-ratio:1;background:#efe9df;overflow:hidden;border:1px solid transparent}
+  .vpanel-item:hover .im{border-color:#d9a441}
+  .vpanel-item img{width:100%;height:100%;object-fit:cover;display:block}
+  .vpanel-item p{font-size:11px;color:var(--muted);margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .empty,.loading,.error{padding:60px 0;text-align:center;color:var(--muted);letter-spacing:.1em}
+  .error{color:#a33}
+  footer{padding:30px 6vw;display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;color:var(--muted);font-size:12px;letter-spacing:.15em}
+  .foot-links{display:flex;gap:18px}
+  .foot-links a{color:var(--muted);text-decoration:none}
+  .foot-links a:hover{color:var(--ink)}
+  /* ================= 分类归纳系统（左树 + 顶部筛选 + 排序） ================= */
+  .catwrap{display:grid;grid-template-columns:236px 1fr;gap:34px;align-items:start;margin-top:8px}
+  .catwrap.noside{grid-template-columns:1fr}
+  /* --- 左侧分类树 --- */
+  .cattree{position:sticky;top:88px;align-self:start;border:1px solid var(--line);background:#fffdf9;
+    padding:18px 4px 18px 18px;max-height:calc(100vh - 120px);overflow-y:auto}
+  .cattree[hidden]{display:none}
+  .cattree::-webkit-scrollbar{width:5px}
+  .cattree::-webkit-scrollbar-thumb{background:#d8cdb8}
+  .ct-title{font-size:11px;letter-spacing:.28em;color:var(--accent);margin:0 0 14px}
+  .ct-group{margin-bottom:16px}
+  .ct-group>h5{font-size:11px;letter-spacing:.18em;color:#a89878;font-weight:400;
+    margin:0 0 7px;padding-bottom:5px;border-bottom:1px solid #f0e9dc;display:flex;
+    justify-content:space-between;align-items:center}
+  .ct-group>h5 button{border:0;background:none;color:#c0b49c;font-size:10px;cursor:pointer;
+    font-family:inherit;letter-spacing:.05em;padding:0}
+  .ct-group>h5 button:hover{color:var(--accent)}
+  .ct-item{display:flex;align-items:center;justify-content:space-between;width:100%;border:0;
+    background:none;text-align:left;padding:6px 8px;font-size:12.5px;color:#4a4436;cursor:pointer;
+    font-family:inherit;letter-spacing:.02em;transition:background .15s,color .15s;border-left:2px solid transparent}
+  .ct-item:hover{background:#f7f2e8;color:var(--ink)}
+  .ct-item.on{background:#f2ead9;color:var(--ink);border-left-color:var(--accent);font-weight:600}
+  .ct-item .n{font-size:10.5px;color:#b3a894;font-variant-numeric:tabular-nums;flex:0 0 auto;margin-left:8px}
+  .ct-item.on .n{color:var(--accent)}
+  .ct-item .sw{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:8px;
+    box-shadow:inset 0 0 0 1px rgba(0,0,0,.13);flex:0 0 auto;vertical-align:-1px}
+  .ct-sub{padding-left:10px}
+  .ct-clear{width:100%;border:1px dashed var(--line);background:none;color:#a89878;font-size:11px;
+    letter-spacing:.1em;padding:7px;cursor:pointer;font-family:inherit;margin-top:4px}
+  .ct-clear:hover{border-color:var(--accent);color:var(--accent)}
+  /* --- 顶部筛选条 --- */
+  .fbar2{display:flex;flex-wrap:wrap;gap:10px 20px;align-items:center;padding:14px 16px;
+    background:#fffdf9;border:1px solid var(--line);margin-bottom:20px}
+  .frow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .frow>label{font-size:10.5px;letter-spacing:.16em;color:#a89878;flex:0 0 auto}
+  .fchip{border:1px solid var(--line);background:#fff;color:var(--muted);font-size:11.5px;
+    padding:5px 12px;cursor:pointer;font-family:inherit;transition:.15s;letter-spacing:.03em;
+    display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+  .fchip:hover{border-color:var(--accent);color:var(--ink)}
+  .fchip.on{background:var(--ink);border-color:var(--ink);color:#fffdf9}
+  .fchip .sw{width:10px;height:10px;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(0,0,0,.16)}
+  .fchip .c{font-size:10px;opacity:.6;font-variant-numeric:tabular-nums}
+  .fbar2 .spacer{flex:1 1 40px}
+  .fbar2 input[type=search]{padding:7px 12px;border:1px solid var(--line);background:#fff;
+    font-size:12.5px;width:180px;font-family:inherit}
+  .fbar2 select{padding:7px 9px;border:1px solid var(--line);background:#fff;font-size:12px;
+    color:#4a4436;cursor:pointer;font-family:inherit}
+  .fbar2 .cnt{font-size:11px;color:#a89878;letter-spacing:.06em}
+  /* 已选条件回显 */
+  .factive{display:flex;flex-wrap:wrap;gap:6px;margin:-8px 0 18px}
+  .factive[hidden]{display:none}
+  .ftag{display:inline-flex;align-items:center;gap:6px;background:#f2ead9;color:#6b5f45;
+    font-size:11px;padding:4px 6px 4px 10px;letter-spacing:.04em}
+  .ftag b{font-weight:600;color:var(--ink)}
+  .ftag button{border:0;background:none;color:#a89878;cursor:pointer;font-size:14px;
+    line-height:1;padding:0 2px;font-family:inherit}
+  .ftag button:hover{color:#c0392b}
+  /* 卡片角标：品类 / 尺寸 */
+  .card .tags{position:absolute;left:12px;top:12px;display:flex;gap:5px;z-index:3;flex-wrap:wrap;max-width:70%}
+  .card .tags span{font-size:9.5px;letter-spacing:.1em;padding:3px 7px;background:rgba(15,14,12,.55);
+    color:#fff;backdrop-filter:blur(3px)}
+  @media (max-width:960px){
+    .catwrap{grid-template-columns:1fr}
+    .cattree{position:static;max-height:none;order:2;margin-top:8px}
+  }
+  .card{cursor:pointer}
+  .lightbox{position:fixed;inset:0;z-index:60;background:rgba(15,14,12,.92);display:flex;align-items:center;justify-content:center;flex-direction:column;padding:4vh 4vw;cursor:zoom-out}
+  .lightbox[hidden]{display:none}
+  .lightbox img{max-width:88vw;max-height:74vh;object-fit:contain;box-shadow:0 20px 80px rgba(0,0,0,.5)}
+  .lightbox .lb-cap{color:#efe9df;text-align:center;margin-top:22px}
+  .lightbox .lb-cap h3{font-size:20px;letter-spacing:.12em}
+  .lightbox .lb-cap p{font-size:13px;color:#b9b0a4;margin-top:6px;letter-spacing:.1em}
+  .lightbox .lb-act{display:flex;gap:12px;margin-top:18px;justify-content:center}
+  .lightbox .lb-act button{padding:10px 26px;border:1px solid #d9a441;background:transparent;color:#e8ddc9;font-size:13px;letter-spacing:.2em;cursor:pointer;font-family:inherit}
+  .lightbox .lb-act button.solid{background:#d9a441;color:#0f0e0c}
+  .lightbox .lb-close{position:absolute;top:18px;right:24px;color:#e8ddc9;font-size:26px;background:none;border:none;cursor:pointer;line-height:1}
+  .float-btns{position:fixed;right:20px;bottom:24px;z-index:40;display:flex;flex-direction:column;gap:10px}
+  .float-btns a,.float-btns button{display:flex;align-items:center;justify-content:center;gap:6px;text-decoration:none;background:var(--ink);color:#fffdf9;border:1px solid var(--accent);border-radius:999px;padding:10px 16px;font-size:12px;letter-spacing:.1em;cursor:pointer;box-shadow:0 6px 24px rgba(15,14,12,.25);font-family:inherit}
+  .float-btns .wa{background:#1fa855;border-color:#1fa855}
+  .float-btns #toTop{display:none}
+  .float-btns #toTop.show{display:flex}
+  @media (max-width:640px){ .float-btns a span.txt{display:none} }
+  /* 卡片价格 */
+  .card .price{position:absolute;left:14px;bottom:56px;z-index:3;background:rgba(255,253,249,.92);
+    border:1px solid var(--line);padding:4px 12px;font-size:13px;letter-spacing:.06em;color:var(--ink)}
+  .card .price i{font-style:normal;font-size:10px;color:var(--muted);letter-spacing:.14em;margin-left:4px}
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="logo">LUNMONT</div>
+  <div class="links sans">
+    <span class="cur">色块 // 缩略图</span>
+    <a href="/">返回官网</a>
+  </div>
+</nav>
+
+<section id="products">
+  <div class="sec-head">
+    <small class="sans">COLLECTIONS</small>
+    <h2>产品系列</h2>
+  </div>
+  <div class="loading sans" id="loading">正在加载产品…</div>
+  <div class="empty sans" id="empty" style="display:none">暂无产品，请稍后再看或直接联系我们。</div>
+  <div class="error sans" id="error" style="display:none">产品加载失败，请刷新重试。</div>
+
+  <!-- 分类归纳：顶部筛选条 + 已选条件回显 -->
+  <div class="fbar2" id="fbar2" hidden>
+    <div class="frow" id="frowCat"><label>品类<br>TYPE</label></div>
+    <div class="frow" id="frowStyle"><label>款式<br>STYLE</label></div>
+    <div class="frow" id="frowSize"><label>尺寸<br>SIZE</label></div>
+    <div class="frow" id="frowFam"><label>色系<br>COLOR</label></div>
+    <div class="spacer"></div>
+    <div class="frow">
+      <span class="toolbar-v" id="vModeSwitch" title="花色显示方式：缩略图 / 色点">
+        <button data-vm="thumb">缩略图</button><button data-vm="dot">色点</button>
+      </span>
+      <button type="button" class="zoomBtn on" id="zoomToggle" title="鼠标悬停放大产品图">
+        <span class="dot"></span>悬停放大</button>
+      <input type="search" id="searchBox" placeholder="搜索产品 / SKU / 花色">
+      <select id="sortSel">
+        <option value="rank">推荐排序</option>
+        <option value="new">最新上架</option>
+        <option value="colors">花色最多</option>
+        <option value="name">名称 A-Z</option>
+        <option value="cat">按分类</option>
+        <option value="size">按尺寸</option>
+      </select>
+      <span class="cnt" id="fCount"></span>
+    </div>
+  </div>
+  <div class="factive" id="factive" hidden></div>
+
+  <div class="catwrap" id="catwrap">
+    <aside class="cattree" id="cattree" hidden></aside>
+    <div class="grid" id="grid"></div>
+  </div>
+</section>
+
+<div class="vpanel" id="vpanel">
+  <div class="vpanel-inner">
+    <div class="vpanel-head">
+      <h4 id="vpTitle"></h4><small id="vpCount"></small><button id="vpClose">×</button>
+    </div>
+    <div class="vpanel-grid" id="vpGrid"></div>
+  </div>
+</div>
+
+<div class="lightbox" id="lightbox" hidden>
+  <button class="lb-close" id="lbClose" type="button" aria-label="关闭">×</button>
+  <img id="lbImg" src="" alt="">
+  <div class="lb-cap"><h3 id="lbName"></h3><p id="lbCat"></p>
+    <div class="lb-act">
+      <a class="sans" style="padding:10px 26px;border:1px solid #d9a441;color:#e8ddc9;text-decoration:none;font-size:13px;letter-spacing:.2em" id="lbMail">邮件询价</a>
+    </div>
+  </div>
+</div>
+
+<div class="float-btns sans">
+  <a class="wa" href="https://wa.me/85294075662?text=Hi%20LUNMONT%2C%20I%27m%20interested%20in%20your%20hair%20accessories%20catalog." target="_blank" rel="noopener"><svg width="16" height="16" viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 1 0 0 12 2zm5.3 14.1c-.2.6-1.2 1.2-1.7 1.2-.9.1-1.5.1-3.2-.7-2.7-1.2-4.4-3.9-4.6-4.1-.1-.2-1.1-1.5-1.1-2.8 0-1.3.7-2 1-2.2.2-.3.5-.3.7-.3h.5c.2 0 .4-.1.6.5.2.6.8 2 .9 2.1.1.2.1.3 0 .5-.3.5-.5.7-.7 1-.1.2-.3.3-.1.6.7 1.2 1.6 2.1 2.9 2.8.3.2.5.1.7-.1.2-.2.9-1 1.1-1.4.3-.3.5-.2.7-.1.3.1 1.8.9 2.1 1 .3.2.5.2.6.4 0 .1 0 .8-.3 1.6z"/></svg><span class="txt">WhatsApp 咨询</span></a>
+  <button type="button" id="toTop" title="回到顶部">↑</button>
+</div>
+
+<footer class="sans">
+  <div>© 2026 LUNMONT · 义乌市玥岑进出口有限公司</div>
+  <div class="foot-links"><a href="/privacy">隐私政策 Privacy</a><a href="/return">退换货 Returns</a><a href="/terms">服务条款 Terms</a></div>
+  <div>HAIR ACCESSORIES WHOLESALE</div>
+</footer>
+
+<script>
+/* ⚠️ 冻结版脚本：与首页 2026-11-25 版产品展示逻辑保持一致（定格），只做只读展示。
+   与首页的差异（有意为之）：
+   - 无任何编辑/文案/样式/首图同步（不调 /api/content、/api/styles、/api/hero）
+   - 无商城（购物车/登录/结账/订单）、无管理上传、无在线询盘表单
+   - 灯箱保留「邮件询价」mailto，跳转询盘表单的按钮已移除            */
+const DEFAULTS = [
+  {id:'d1', name:'醋酸发夹', cat:'醋酸发夹', img:'assets/products/accessories/DU2101.jpg'},
+  {id:'d2', name:'醋酸发夹', cat:'醋酸发夹', img:'assets/products/accessories/DU2102.jpg'},
+  {id:'d3', name:'花朵发夹', cat:'醋酸发夹', img:'assets/products/accessories/FLF23-01.jpg'},
+  {id:'d4', name:'抓夹系列', cat:'醋酸发夹', img:'assets/products/accessories/G5217.jpg'},
+];
+let editMode = false;   // 恒为 false：定格页永无编辑态
+const $ = s => document.querySelector(s);
+
+async function api(path, opts={}) {
+  return fetch('/api'+path, Object.assign({credentials:'same-origin'}, opts));
+}
+
+function esc(s){const d=document.createElement('div');d.textContent=s||'';return d.innerHTML;}
+
+/* 花色条显示方式：thumb=圆缩略图，dot=色点（颜色来自产品图实测，存在 products.color/color2）
+   偏好存 localStorage，默认缩略图。 */
+let vMode = (function(){ try{ return localStorage.getItem('lm_vmode')||'thumb'; }catch(e){ return 'thumb'; } })();
+function syncVMode(){
+  document.querySelectorAll('#vModeSwitch button').forEach(b=>b.classList.toggle('on', b.dataset.vm===vMode));
+}
+
+/* 悬停放大开关：默认开，偏好存 localStorage（lm_zoom）。关闭时给 body 加 zoooff。 */
+let zoomOn = (function(){ try{ return localStorage.getItem('lm_zoom')!=='0'; }catch(e){ return true; } })();
+function syncZoom(){
+  document.body.classList.toggle('zoooff', !zoomOn);
+  const b=document.getElementById('zoomToggle');
+  if(b) b.classList.toggle('on', zoomOn);
+}
+function bindZoom(){
+  const b=document.getElementById('zoomToggle');
+  if(b) b.onclick=()=>{ zoomOn=!zoomOn; try{ localStorage.setItem('lm_zoom', zoomOn?'1':'0'); }catch(e){} syncZoom(); };
+}
+
+// 卡片数据统一形态：{id,name,category,image,sku,variants:[{id,sku,image,color,color2,pattern}]}
+function toCard(it){
+  if (it && Array.isArray(it.variants)) return it;
+  return { id: it.id, name: it.name, category: it.category, image: it.image, sku: it.sku,
+           variants: (it && it.sku) ? [{id: it.id, sku: it.sku, image: it.image,
+             color: it.color||'', color2: it.color2||it.color||'', pattern: !!it.pattern}] : [] };
+}
+
+function render(items) {
+  $('#loading').style.display='none';
+  const grid=$('#grid'); grid.innerHTML='';
+  const src = items.length ? items : DEFAULTS;
+  const list = src.map(toCard);
+  $('#empty').style.display = items.length ? 'none':'block';
+  syncVMode(); syncZoom();
+  for (const it of list) {
+    const el=document.createElement('div'); el.className='card';
+    el.dataset.pid=esc(String(it.id));
+    const vs = it.variants || [];
+    const show = vs.slice(0,6);
+    const extra = vs.length - show.length;
+    const lead = vs[0] || it;
+    let strip='';
+    if (vs.length > 1) {
+      const sws = show.map((v,i)=>{
+        if (vMode==='dot') {
+          const on = i===0 ? ' on':'';
+          const pat = v.pattern ? ' pat':'';
+          return `<button class="vsw dot${pat}${on}" data-i="${i}" title="${esc(v.label||v.color||'')}"
+            style="--c1:${esc(v.color||'#ccc')};--c2:${esc(v.color2||v.color||'#999')}"><span></span></button>`;
+        }
+        return `<button class="vsw${i===0?' on':''}" data-i="${i}" title="${esc(v.label||v.color||'')}">
+          <img src="${esc(v.image)}" alt="${esc(v.label||'')}" loading="lazy"></button>`;
+      }).join('');
+      strip = `<div class="vstrip">${sws}${extra>0?`<button class="vmore" data-more="1">+${extra}</button>`:''}</div>`;
+    }
+    // 角标：尺寸（有才显示）+ 款式（最多 2 个），让筛选结果一眼可核对
+    const badges = [];
+    if (it.size) badges.push(it.size);
+    (it.styles||[]).slice(0,2).forEach(s=>badges.push(s));
+    const tagHtml = badges.length ? `<div class="tags">${badges.map(t=>`<span>${esc(t)}</span>`).join('')}</div>` : '';
+    // 副标题：品类 · 材质 · N 款花色
+    const sub = [it.category||'', it.material||'', vs.length>1?vs.length+' 款花色':'']
+      .filter(Boolean).join(' · ');
+    const pv = Number(it.price||0);
+    // 批发客看到的价格已被服务端换成 price_wholesale（card.tier==='wholesale'），
+    // 这里只补一个标记，避免客户把批发价当零售价去比对别家。
+    const isWhole = it.tier === 'wholesale';
+    const priceHtml = editMode ? '' : (pv>0
+      ? `<div class="price sans">$${pv.toFixed(2)}<i>${isWhole?'USD · 批发':'USD'}</i></div>`
+      : `<div class="price sans">询价<i>INQ</i></div>`);
+    el.innerHTML = `<img src="${esc(lead.image||it.image)}" alt="${esc(it.name)}" loading="lazy">
+      <div class="shade"></div>
+      ${tagHtml}
+      ${strip}
+      ${priceHtml}
+      <div class="cap"><h3>${esc(it.baseName||it.name)}</h3><p class="sans">${esc(sub)}</p></div>`;
+    el._card = it;
+    grid.appendChild(el);
+  }
+  // 铁律：innerHTML 重建的列表，事件绑定必须写在重建函数末尾
+  grid.querySelectorAll('.vsw').forEach(b=>b.onclick=e=>{
+    e.stopPropagation();
+    const card=b.closest('.card'); const it=card._card;
+    const v=it.variants[Number(b.dataset.i)]; if(!v) return;
+    card.querySelector(':scope > img').src = v.image;   // 只换主图，不重建（保留滚动位置与动效）
+    card.querySelectorAll('.vsw').forEach(x=>x.classList.remove('on'));
+    b.classList.add('on');
+  });
+  grid.querySelectorAll('.vmore').forEach(b=>b.onclick=e=>{
+    e.stopPropagation();
+    openVPanel(b.closest('.card')._card);
+  });
+  grid.querySelectorAll('.card').forEach(c=>{
+    const im=c.querySelector(':scope > img');
+    if(im){
+      c.onmousemove=e=>{
+        if(!zoomOn) return;
+        const r=c.getBoundingClientRect();
+        im.style.transformOrigin=((e.clientX-r.left)/r.width*100).toFixed(1)+'% '+
+                                 ((e.clientY-r.top)/r.height*100).toFixed(1)+'%';
+      };
+      c.onmouseleave=()=>{ im.style.transformOrigin='center center'; };
+    }
+  });
+  grid.querySelectorAll('.card').forEach(c=>c.onclick=e=>{
+    if(e.target.closest('.vstrip')) return;
+    const it=c._card;
+    if(it && !String(it.id).startsWith('d')) openLightbox(it.variants&&it.variants[0] ? Object.assign({}, it, it.variants[0]) : it);
+  });
+}
+
+/* ---- 产品区：分类归纳（品类/款式/尺寸/色系 四层筛选）+ 搜索 + 排序 + 灯箱 ---- */
+let liveItems = [], flatItems = [], searchQ = '', sortMode = 'rank';
+let lastTier = 'retail', tierReady = false;
+// 多选筛选状态：空 Set = 不限
+const F = { cat:new Set(), style:new Set(), size:new Set(), fam:new Set() };
+const F_LABEL = { cat:'品类', style:'款式', size:'尺寸', fam:'色系' };
+const FAM_SWATCH = {
+  '红系':'#c0392b','粉系':'#e78787','橙系':'#e89639','黄系':'#e0c04a','绿系':'#4a9b6e',
+  '青系':'#3a9aa8','蓝系':'#3f6fb5','紫系':'#8367b5','棕色系':'#8a5a3b','灰色系':'#9a9a98',
+  '白色系':'#efece5','黑色系':'#2b2b2b','多彩系':'linear-gradient(135deg,#c0392b,#e89639,#4a9b6e,#3f6fb5)','其他':'#c9c2b4'
+};
+const SIZE_ORDER = { '迷你':0, '小号':1, '中号':2, '大号':3 };
+
+function itemFacets(x){
+  // 兼容老数据（无分类字段时按原 category 兜底，绝不因缺字段漏筛）
+  return {
+    cat: [x.category || ''],
+    style: Array.isArray(x.styles) ? x.styles : [],
+    size: x.size ? [x.size] : [],
+    fam: x.family ? [x.family] : []
+  };
+}
+function matchF(x){
+  const f = itemFacets(x);
+  for (const k in F){
+    if (F[k].size === 0) continue;
+    if (!f[k].some(v => F[k].has(v))) return false;
+  }
+  return true;
+}
+function visibleItems(){
+  let list = liveItems.filter(matchF);
+  const q = searchQ.trim().toLowerCase();
+  // 搜索覆盖卡名 + 全部 SKU + 花色名 + 款式标签，否则搜「条纹」搜不到
+  const hay = x => [x.name, x.sku, x.material, x.size, (x.styles||[]).join(' '),
+                    ...(x.variants||[]).map(v=>[v.sku,v.label,v.color].join(' '))]
+    .map(t=>String(t||'').toLowerCase()).join(' ');
+  if(q) list = list.filter(x=>hay(x).indexOf(q)>=0);
+  const nv = x => (x.variants || []).length;
+  if(sortMode==='name') list.sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'zh'));
+  else if(sortMode==='cat') list.sort((a,b)=>
+    String(a.category||'').localeCompare(String(b.category||''),'zh') ||
+    String((a.styles||[])[0]||'').localeCompare(String((b.styles||[])[0]||''),'zh') ||
+    String(a.name||'').localeCompare(String(b.name||''),'zh'));
+  else if(sortMode==='colors') list.sort((a,b)=>nv(b)-nv(a) || String(a.name||'').localeCompare(String(b.name||''),'zh'));
+  else if(sortMode==='size') list.sort((a,b)=>(SIZE_ORDER[b.size]||0)-(SIZE_ORDER[a.size]||0) || nv(b)-nv(a));
+  else if(sortMode==='new') list.sort((a,b)=>Number(b.id)-Number(a.id) || String(a.base||'').localeCompare(String(b.base||'')));
+  else list.sort((a,b)=>{ // rank：默认推荐=主推大卡在前，同族按色系顺序，保证稳定不跳动
+    const d = nv(b)-nv(a);
+    if (d) return d;
+    return String(a.name||'').localeCompare(String(b.name||''),'zh');
+  });
+  return list;
+}
+
+/* 从 liveItems 统计各维度出现次数（用于树和筛选条的角标） */
+function countBy(field){
+  const m = {};
+  liveItems.forEach(x=>{
+    const f = itemFacets(x);
+    (f[field]||[]).forEach(v=>{ if(v) m[v]=(m[v]||0)+1; });
+  });
+  return m;
+}
+
+/* ---------- 左侧分类树 ---------- */
+function paintTree(){
+  const tree = $('#cattree');
+  if (!liveItems.length){ tree.hidden = true; $('#catwrap').classList.add('noside'); return; }
+  tree.hidden = false; $('#catwrap').classList.remove('noside');
+
+  const groups = [
+    { key:'cat',   title:'品类 TYPE' },
+    { key:'style', title:'款式 STYLE' },
+    { key:'size',  title:'尺寸 SIZE' },
+    { key:'fam',   title:'色系 COLOR' },
+  ];
+  let html = '<p class="ct-title">分类 / CATEGORIES</p>';
+  groups.forEach(g=>{
+    const cnt = countBy(g.key);
+    const keys = Object.keys(cnt);
+    if (!keys.length) return;
+    // 尺寸按 小→中→大 排；色系按固定色环顺序；其余按数量降序
+    if (g.key === 'size') keys.sort((a,b)=>(SIZE_ORDER[a]||9)-(SIZE_ORDER[b]||9));
+    else if (g.key === 'fam') keys.sort((a,b)=>(Object.keys(FAM_SWATCH).indexOf(a))-(Object.keys(FAM_SWATCH).indexOf(b)));
+    else keys.sort((a,b)=>cnt[b]-cnt[a]);
+    // 分组标题右侧的「清除」只在该组有选中项时出现，避免一排无意义的按钮
+    html += `<div class="ct-group" data-g="${g.key}"><h5>${g.title}${
+      F[g.key].size ? `<button type="button" class="ct-all" data-g="${g.key}">清除</button>` : ''
+    }</h5>`;
+    html += `<div class="ct-sub">`;
+    keys.slice(0, g.key==='fam'?14:20).forEach(k=>{
+      const on = F[g.key].has(k) ? ' on' : '';
+      const sw = g.key==='fam'
+        ? `<span class="sw" style="background:${FAM_SWATCH[k]||'#ccc'}"></span>` : '';
+      html += `<button type="button" class="ct-item${on}" data-g="${g.key}" data-v="${esc(k)}">
+        <span>${sw}${esc(k)}</span><span class="n">${cnt[k]}</span></button>`;
+    });
+    html += `</div></div>`;
+  });
+  html += `<button type="button" class="ct-clear" id="ctClear">清除全部筛选</button>`;
+  tree.innerHTML = html;
+
+  // 铁律：innerHTML 重建后事件绑定必须写在此函数末尾
+  tree.querySelectorAll('.ct-item').forEach(b=>b.onclick=()=>{
+    const g=b.dataset.g, v=b.dataset.v;
+    if (F[g].has(v)) F[g].delete(v); else F[g].add(v);
+    refresh();
+  });
+  tree.querySelectorAll('.ct-all').forEach(b=>b.onclick=()=>{
+    F[b.dataset.g].clear(); refresh();
+  });
+  const cl = $('#ctClear'); if (cl) cl.onclick=()=>{ clearFilters(); };
+}
+
+/* ---------- 顶部筛选条 ---------- */
+function paintFbar(){
+  const bar = $('#fbar2');
+  bar.hidden = liveItems.length === 0;
+  if (!liveItems.length) return;
+  const rows = [
+    { id:'frowCat',   key:'cat',   limit:6 },
+    { id:'frowStyle', key:'style', limit:10 },
+    { id:'frowSize',  key:'size',  limit:4 },
+    { id:'frowFam',   key:'fam',   limit:7 },
+  ];
+  rows.forEach(r=>{
+    const box = $('#'+r.id); if (!box) return;
+    // 保留 label，清掉其余 chip
+    [...box.querySelectorAll('.fchip')].forEach(e=>e.remove());
+    const cnt = countBy(r.key);
+    let keys = Object.keys(cnt);
+    if (r.key==='size') keys.sort((a,b)=>(SIZE_ORDER[a]||9)-(SIZE_ORDER[b]||9));
+    else if (r.key==='fam') keys.sort((a,b)=>(Object.keys(FAM_SWATCH).indexOf(a))-(Object.keys(FAM_SWATCH).indexOf(b)));
+    else keys.sort((a,b)=>cnt[b]-cnt[a]);
+    keys = keys.slice(0, r.limit);
+    keys.forEach(k=>{
+      const b = document.createElement('button');
+      b.type='button';
+      b.className = 'fchip' + (F[r.key].has(k)?' on':'');
+      const sw = r.key==='fam' ? `<span class="sw" style="background:${FAM_SWATCH[k]||'#ccc'}"></span>` : '';
+      b.innerHTML = sw + esc(k) + `<span class="c">${cnt[k]}</span>`;
+      b.onclick = ()=>{ if(F[r.key].has(k)) F[r.key].delete(k); else F[r.key].add(k); refresh(); };
+      box.appendChild(b);
+    });
+  });
+  const total = liveItems.length, shown = visibleItems().length;
+  $('#fCount').textContent = shown === total ? `${total} 款产品` : `${shown} / ${total} 款`;
+}
+
+/* ---------- 已选条件回显（可单个移除） ---------- */
+function paintActive(){
+  const box = $('#factive');
+  const tags = [];
+  for (const k in F) F[k].forEach(v=>tags.push([k,v]));
+  if (!tags.length){ box.hidden = true; box.innerHTML=''; return; }
+  box.hidden = false;
+  box.innerHTML = tags.map(([k,v])=>
+    `<span class="ftag">${F_LABEL[k]}：<b>${esc(v)}</b>
+      <button type="button" data-g="${k}" data-v="${esc(v)}" title="移除">×</button></span>`).join('')
+    + `<span class="ftag" style="background:#e8ded0;cursor:pointer" id="fClearAll">全部清除 ×</span>`;
+  box.querySelectorAll('.ftag button').forEach(b=>b.onclick=()=>{
+    F[b.dataset.g].delete(b.dataset.v); refresh();
+  });
+  const ca = $('#fClearAll'); if (ca) ca.onclick = clearFilters;
+}
+function clearFilters(){
+  for (const k in F) F[k].clear();
+  searchQ=''; const sb=$('#searchBox'); if(sb) sb.value='';
+  refresh();
+}
+/* 三处 UI 一起刷新再重绘网格 */
+function refresh(){
+  paintTree(); paintFbar(); paintActive();
+  render(visibleItems());
+}
+/* ---- 全部花色面板：一个产品的所有 SKU ---- */
+function openVPanel(card){
+  const vs = card.variants || [];
+  $('#vpTitle').textContent = card.name || '';
+  $('#vpCount').textContent = vs.length + ' 款花色 / colors';
+  $('#vpGrid').innerHTML = vs.map((v,i)=>`<div class="vpanel-item" data-i="${i}">
+      <div class="im"><img src="${esc(v.image)}" alt="${esc(v.label||'')}" loading="lazy"></div>
+      <p>${esc(v.label||v.sku||'')}</p></div>`).join('');
+  $('#vpGrid').querySelectorAll('.vpanel-item').forEach(el=>el.onclick=()=>{
+    const c=[...$('#grid').children].find(x=>x._card===card);
+    const v=vs[Number(el.dataset.i)];
+    if(c && v){
+      c.querySelector(':scope > img').src=v.image;
+      c.querySelectorAll('.vsw').forEach(x=>x.classList.remove('on'));
+      const on=c.querySelector('.vsw[data-i="'+el.dataset.i+'"]');
+      if(on) on.classList.add('on');
+    }
+    $('#vpanel').classList.remove('open');
+  });
+  $('#vpanel').classList.add('open');
+}
+$('#vpClose').onclick=()=>$('#vpanel').classList.remove('open');
+$('#vpanel').onclick=e=>{ if(e.target.id==='vpanel') e.currentTarget.classList.remove('open'); };
+document.querySelectorAll('#vModeSwitch button').forEach(b=>b.onclick=()=>{
+  vMode=b.dataset.vm; try{ localStorage.setItem('lm_vmode',vMode); }catch(e){}
+  syncVMode(); render(visibleItems());
+});
+
+function openLightbox(it){
+  $('#lbImg').src=it.image; $('#lbImg').alt=it.name||'';
+  $('#lbName').textContent=it.name||'';
+  $('#lbCat').textContent=(it.category||'')+(it.sku?(' · '+it.sku):'')+(Number(it.price||0)>0?(' · $'+Number(it.price).toFixed(2)+' USD'):'');
+  $('#lbMail').href='mailto:info@lunmont.com?subject='+encodeURIComponent('Inquiry: '+(it.sku||it.name||''))+'&body='+encodeURIComponent('Hi LUNMONT, I am interested in '+(it.sku||it.name)+' (qty: __). Please send wholesale price and MOQ.\n');
+  $('#lightbox').hidden=false;
+  document.body.style.overflow='hidden';
+}
+function closeLightbox(){ $('#lightbox').hidden=true; document.body.style.overflow=''; }
+$('#lbClose').onclick=closeLightbox;
+$('#lightbox').onclick=e=>{ if(e.target.id==='lightbox') closeLightbox(); };
+document.addEventListener('keydown',e=>{ if(e.key==='Escape'){
+  if(!$('#vpanel').classList.contains('open')) $('#vpanel').classList.remove('open');
+  closeLightbox(); } });
+
+$('#searchBox').oninput=()=>{ searchQ=$('#searchBox').value; paintFbar(); render(visibleItems()); };
+// 悬停放大开关绑定（必须在 DOM 就绪后调用一次；render 内部只同步视觉状态）
+bindZoom(); syncZoom();
+$('#sortSel').onchange=()=>{ sortMode=$('#sortSel').value; render(visibleItems()); };
+
+/* 回到顶部 */
+window.addEventListener('scroll',()=>{ $('#toTop').classList.toggle('show', window.scrollY>600); },{passive:true});
+$('#toTop').onclick=()=>window.scrollTo({top:0,behavior:'smooth'});
+
+async function load(){
+  $('#loading').style.display='block'; $('#empty').style.display='none'; $('#error').style.display='none';
+  try{
+    // tier=auto：匿名访客按零售档返回价；定格页不做登录态，仅只读展示
+    const r=await api('/products?tier=auto');
+    if(!r.ok) throw new Error(r.status);
+    const d=await r.json();
+    // 服务端按 parent_sku 聚合成 cards；老后端（无 cards 字段）自动退回扁平行
+    liveItems = (d.cards && d.cards.length) ? d.cards : (d.products||[]);
+    flatItems = d.products || liveItems;
+    lastTier = (d.tier === 'wholesale') ? 'wholesale' : 'retail';
+    tierReady = true;
+    $('#loading').style.display='none';
+    refresh();
+  }catch(e){
+    $('#loading').style.display='none'; $('#error').style.display='block';
+  }
+}
+
+load();
+</script>
+<script src="/i18n.js?v=20261130b" defer></script></body>
+</html>
