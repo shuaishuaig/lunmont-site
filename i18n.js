@@ -117,6 +117,48 @@
     var lang = currentLang();
     document.documentElement.lang = lang === 'zh' ? 'zh-CN' : lang;
     switcher(lang);
+    var staticPage = !!document.querySelector('[data-ck]');
+
+    /* ---- 2026-11-30 全站可编辑化：静态页走 D1 内容（编辑保存即时生效） ---- */
+    if (staticPage) {
+      var key = '';
+      try { key = sessionStorage.getItem('lunmont_admin_key') || ''; } catch (e) {}
+      var isAdmin = /[?&]admin=1/.test(location.search) && key;
+
+      // 访客 zh/es：拉 D1 合并视图，data-ck 精确覆盖（优先于静态词典）
+      // base/en：SSR 已把 D1 base 内容直出进 HTML，无需再动
+      if (lang === 'zh' || lang === 'es') {
+        fetch('/api/content?lang=' + lang, { credentials: 'same-origin' })
+          .then(function (r) { return r.ok ? r.json() : {}; })
+          .then(function (d) {
+            var map = (d && d.content) || {};
+            document.querySelectorAll('[data-ck]').forEach(function (el) {
+              var k = el.getAttribute('data-ck');
+              if (Object.prototype.hasOwnProperty.call(map, k)) el.textContent = map[k];
+            });
+            // 词典兜底：D1 没有的键（新页/漏灌）仍按静态词典翻译
+            var DICT_URL2 = lang === 'es' ? '/i18n/es.json?v=20261130c' : '/i18n/zh.json?v=20261130c';
+            fetch(DICT_URL2, { credentials: 'same-origin' })
+              .then(function (r) { return r.ok ? r.json() : {}; })
+              .then(function (dd) { DICT = (dd && dd.strings) || {}; applyText(DICT); observe(); })
+              .catch(function () {});
+          })
+          .catch(function () {});
+      } else {
+        // base/en 访客也拉一次词典兜底（SSR 未覆盖的新键）
+        var needDict = !/[?&]admin=1/.test(location.search) || !isAdmin;
+        if (needDict) {
+          fetch('/i18n/zh.json?v=20261130c', { credentials: 'same-origin' })
+            .then(function (r) { return r.ok ? r.json() : {}; })
+            .then(function (dd) { DICT = (dd && dd.strings) || {}; observe(); })
+            .catch(function () {});
+        }
+      }
+
+      if (isAdmin) setupStaticEditor();
+      return;
+    }
+
     // 2026-11-30：中文/西语都走各自词典；英文是源语言无需翻译。
     var DICT_URL = lang === 'es' ? '/i18n/es.json?v=20261130c'
                  : lang === 'zh' ? '/i18n/zh.json?v=20261130c' : '';
@@ -129,6 +171,88 @@
         observe();
       })
       .catch(function () {});
+  }
+
+  /* ---- 静态页可视化编辑条（首页自带 #editBar，不走这里） ---- */
+  function setupStaticEditor() {
+    var s = document.createElement('style');
+    s.textContent = '.lm-editbar{position:fixed;bottom:0;left:0;right:0;z-index:99999;display:flex;' +
+      'align-items:center;gap:10px;padding:9px 14px;background:#1e1512;color:#e8ddc9;' +
+      'font:13px/1.4 system-ui,sans-serif;border-top:2px solid #c08b72;flex-wrap:wrap}' +
+      '.lm-editbar button{padding:6px 14px;border:1px solid #c08b72;background:#c08b72;color:#1e1512;' +
+      'cursor:pointer;font-size:12px;border-radius:4px}' +
+      '.lm-editbar button.ghost{background:transparent;color:#e8ddc9}' +
+      '.lm-editbar select{padding:4px 6px;background:#2a1e18;color:#e8ddc9;border:1px solid #4a382d}' +
+      '.lm-editbar .st{font-size:12px;color:#9c8577;min-width:120px}' +
+      '[data-ck][contenteditable="true"]{outline:1px dashed #c08b72;outline-offset:2px;min-height:1em}' +
+      '[data-ck][contenteditable="true"]:focus{outline:2px solid #d9a441;background:rgba(217,164,65,.06)}';
+    document.head.appendChild(s);
+    var bar = document.createElement('div');
+    bar.className = 'lm-editbar';
+    bar.innerHTML = '<b>静态页编辑</b>' +
+      '<label>编辑语言 <select id="lmEditLang"><option value="base">基础（原版）</option>' +
+      '<option value="zh">中文</option><option value="es">Español</option></select></label>' +
+      '<button type="button" id="lmSave">保存文案</button>' +
+      '<button type="button" class="ghost" id="lmCancel">放弃修改</button>' +
+      '<span class="st" id="lmSt"></span>';
+    document.body.appendChild(bar);
+    var BASELINE = snapshotStatic();
+    var sel = bar.querySelector('#lmEditLang');
+    var st = bar.querySelector('#lmSt');
+    function snapshotStatic() {
+      var c = {};
+      document.querySelectorAll('[data-ck]').forEach(function (el) {
+        c[el.getAttribute('data-ck')] = (el.innerText || '').replace(/\r/g, '').trim();
+      });
+      return c;
+    }
+    function setEditable(on) {
+      document.querySelectorAll('[data-ck]').forEach(function (el) {
+        if (on) { el.setAttribute('contenteditable', 'true'); el.setAttribute('spellcheck', 'false'); }
+        else { el.removeAttribute('contenteditable'); }
+      });
+    }
+    function loadLang(loc) {
+      st.textContent = '读取 ' + loc + ' 文案…';
+      fetch('/api/content?lang=' + encodeURIComponent(loc), { credentials: 'same-origin' })
+        .then(function (r) { return r.ok ? r.json() : {}; })
+        .then(function (d) {
+          var map = (d && d.content) || {};
+          document.querySelectorAll('[data-ck]').forEach(function (el) {
+            var k = el.getAttribute('data-ck');
+            if (Object.prototype.hasOwnProperty.call(map, k)) el.textContent = map[k];
+          });
+          BASELINE = snapshotStatic();
+          st.textContent = '已载入 ' + loc + '，直接点文字修改';
+        })
+        .catch(function () { st.textContent = '读取失败'; });
+    }
+    setEditable(true);
+    sel.onchange = function () { loadLang(sel.value); };
+    bar.querySelector('#lmSave').onclick = function () {
+      var content = snapshotStatic();
+      if (!Object.keys(content).length) { st.textContent = '无可保存内容'; return; }
+      st.textContent = '保存中…';
+      fetch('/api/content?lang=' + encodeURIComponent(sel.value), {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-Admin-Key': (function () { try { return sessionStorage.getItem('lunmont_admin_key') || ''; } catch (e) { return ''; } })() },
+        body: JSON.stringify({ content: content, note: '静态页可视化编辑' })
+      }).then(function (r) {
+        return r.json().then(function (b) { return { s: r.status, b: b }; });
+      }).then(function (res) {
+        if (res.s === 401) { st.textContent = '密钥失效，请重新登录 /admin.html'; return; }
+        if (res.s !== 200 || !res.b.ok) { st.textContent = '保存失败：' + (res.b.error || res.s); return; }
+        BASELINE = snapshotStatic();
+        st.textContent = '已保存 ' + res.b.saved + ' 键（' + sel.value + '），访客刷新即生效';
+      }).catch(function () { st.textContent = '网络异常'; });
+    };
+    bar.querySelector('#lmCancel').onclick = function () { loadLang(sel.value); };
+    window.addEventListener('beforeunload', function (e) {
+      var now = snapshotStatic(), diff = false;
+      for (var k in now) { if (BASELINE[k] !== now[k]) { diff = true; break; } }
+      if (diff) { e.preventDefault(); e.returnValue = ''; }
+    });
+    st.textContent = '可视化编辑中：直接点页面文字修改';
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
