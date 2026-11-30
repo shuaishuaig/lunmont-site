@@ -1826,7 +1826,7 @@ export default {
       if (method !== 'HEAD' && res.status === 200 && !path.startsWith('/i18n/') &&
           /text\/html/i.test(res.headers.get('Content-Type') || '')) {
         try {
-          const html = await res.text();
+          let html = await res.text();
           const hHtml = new Headers(res.headers);
           hHtml.set('Content-Type', 'text/html; charset=utf-8');
           // 2026-11-30 全站可编辑化：静态页 [data-ck] 元素注入 D1 内容（SSR 直出）
