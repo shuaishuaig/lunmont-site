@@ -5,7 +5,7 @@
 // 关键：门禁在服务端 —— 所有写接口不论走哪个前端都先过 checkAdmin，
 // 前端登录只决定「能不能拿到输入框」，绝不承担鉴权职责。
 
-// build-tag: 2026-11-30 all-pages-es-clean2 canonical-www-v1
+// build-tag: 2026-11-30 all-pages-es-autosync canonical-www-v1
 const MAX_IMAGE = 700000; // dataURL char cap, keeps request body < 1MiB
 const MAX_CONTENT_VALUE = 4000;
 
@@ -391,6 +391,108 @@ function parseAIJson(txt) {
   const m = t.match(/\{[\s\S]*\}/);
   if (!m) return null;
   try { return JSON.parse(m[0]); } catch (e) { return null; }
+}
+
+/* 中文改动自动同步 EN/ES：只翻本次变更的 key，绝不覆盖管理员手改的其它语言行。 */
+const AUTO_SYNC_TARGETS = ['en', 'es'];
+function zhSourceText(v, loc) {
+  if (typeof v !== 'string') return '';
+  const s = v.trim();
+  if (!s) return '';
+  const cjk = /[\u4e00-\u9fff]/;
+  if (loc === 'zh') return cjk.test(s) ? s : '';
+  if (loc === 'base') {
+    // 老主表常是「English / 中文」同行；只取中文段作为翻译源
+    if (!cjk.test(s)) return '';
+    const parts = s.split(/\s*\/\s*/).map(x => x.trim()).filter(Boolean);
+    const zh = parts.filter(x => cjk.test(x));
+    return (zh.length ? zh.join(' / ') : s).slice(0, MAX_CONTENT_VALUE);
+  }
+  return '';
+}
+function cleanTranslatedValue(v) {
+  if (typeof v !== 'string') return '';
+  return v.replace(/[（(][^）)]*[\u4e00-\u9fff][^）)]*[）)]/g, '')
+    .replace(/[\u4e00-\u9fff]+/g, '')
+    .replace(/\s+\/+\s*$/g, '')
+    .replace(/\s*([,.;:])/g, '$1')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+async function aiTranslateChanged(cfg, changed, target) {
+  const lang = target === 'en' ? 'English' : 'Spanish';
+  const items = Object.keys(changed).map(k => ({ key: k, text: changed[k] }));
+  let lastErr = '';
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const sys = '你是外贸网站本地化译者。把输入 JSON 数组里的 text 翻成 ' + lang + '。' +
+      '只输出一个 JSON 对象 {key:译文}，key 原样返回，不要 markdown、不要解释。' +
+      '品牌 LUNMONT、邮箱、电话、网址、货号、数字代码、统一社会信用代码保持原样。' +
+      '不要保留中文；换行写成反斜杠加 n；B2B 简洁自然。' +
+      (attempt ? ' 上次输出不是合法 JSON，这次务必只输出合法 JSON 对象。' : '');
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 45000);
+    let resp, raw = '';
+    try {
+      resp = await fetch((cfg.ai_base || 'https://api.deepseek.com') + '/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + cfg.ai_key },
+        body: JSON.stringify({
+          model: cfg.ai_model || 'deepseek-chat',
+          messages: [{ role: 'system', content: sys }, { role: 'user', content: JSON.stringify(items) }],
+          temperature: 0.15, max_tokens: 4000
+        }),
+        signal: ctrl.signal
+      });
+      raw = await resp.text();
+    } catch (e) {
+      clearTimeout(timer);
+      lastErr = String(e && e.message || e).slice(0, 120);
+      continue;
+    }
+    clearTimeout(timer);
+    if (!resp.ok) { lastErr = 'HTTP ' + resp.status; continue; }
+    let content = '';
+    try { content = (JSON.parse(raw).choices[0].message.content) || ''; } catch (e) { content = raw; }
+    const parsed = parseAIJson(content);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      lastErr = '译文不是 JSON 对象';
+      continue;
+    }
+    const out = {};
+    for (const k of Object.keys(changed)) {
+      const v = cleanTranslatedValue(parsed[k]);
+      if (v) out[k] = v.slice(0, MAX_CONTENT_VALUE);
+    }
+    if (Object.keys(out).length) return out;
+    lastErr = '译文全为空';
+  }
+  throw new Error(lastErr || 'translation failed');
+}
+async function autoSyncTranslations(env, loc, before, after) {
+  const changed = {};
+  for (const k of Object.keys(after || {})) {
+    if ((before || {})[k] === after[k]) continue;
+    const src = zhSourceText(after[k], loc);
+    if (src) changed[k] = src;
+  }
+  const keys = Object.keys(changed);
+  if (!keys.length) return null;
+  let cfg = {};
+  try { cfg = await readAIConfig(env); } catch (e) { cfg = {}; }
+  if (!cfg.ai_key) return { error: 'AI_NOT_CONFIGURED', keys: keys.length };
+  const result = { source: loc, keys: keys.length };
+  for (const target of AUTO_SYNC_TARGETS) {
+    try {
+      const map = await aiTranslateChanged(cfg, changed, target);
+      await writeContentMap(env, map, target);
+      const cur = await readContentMap(env, target);
+      await saveVersion(env, Object.assign({}, cur, map), '中文修改自动同步 ' + target, target);
+      result[target] = Object.keys(map).length;
+    } catch (e) {
+      result[target + 'Error'] = String(e && e.message || e).slice(0, 120);
+    }
+  }
+  return result;
 }
 
 // Keep in sync with the [data-content-key] skeleton in index.html.
@@ -2621,8 +2723,9 @@ export default {
           : null;
         await env.DB.prepare('DELETE FROM content_drafts WHERE page=? AND locale=?')
           .bind(PAGE, loc).run();
+        const autoSync = await autoSyncTranslations(env, loc, before, after);
         return json({ ok: true, locale: loc, published: Object.keys(clean).length,
-                      version, unchanged: !changed });
+                      version, unchanged: !changed, autoSync });
       } catch (e) {
         return json({ error: 'publish failed', detail: String(e && e.message || e).slice(0, 200) }, 500);
       }
@@ -2776,7 +2879,8 @@ export default {
         const version = changed
           ? await saveVersion(env, after, String((body && body.note) || '').slice(0, 120) || '保存文案', loc)
           : null;
-        return json({ ok: true, locale: loc, saved: keys.length, version, unchanged: !changed });
+        const autoSync = await autoSyncTranslations(env, loc, before, after);
+        return json({ ok: true, locale: loc, saved: keys.length, version, unchanged: !changed, autoSync });
       } catch (e) {
         return json({ error: 'save failed', detail: String(e && e.message || e).slice(0, 200) }, 500);
       }
