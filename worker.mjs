@@ -5,7 +5,7 @@
 // 关键：门禁在服务端 —— 所有写接口不论走哪个前端都先过 checkAdmin，
 // 前端登录只决定「能不能拿到输入框」，绝不承担鉴权职责。
 
-// build-tag: 2026-11-30 all-pages-es canonical-www-v1
+// build-tag: 2026-11-30 all-pages-es-clean canonical-www-v1
 const MAX_IMAGE = 700000; // dataURL char cap, keeps request body < 1MiB
 const MAX_CONTENT_VALUE = 4000;
 
@@ -202,8 +202,7 @@ const PAGE = 'home';
 const LOCALE = 'base';
 const LOCALES = ['en', 'zh', 'es'];
 // 西语兜底译文：D1 没有 es 行时展示这里；管理员保存的 es 行优先。
-const ES_CONTENT = {"nav_brand":"LUNMONT","nav_products":"Productos","nav_contact":"Contacto","hero_kicker":"ACCESORIOS PARA EL CABELLO · MAYOREO","hero_title":"Pinzas y accesorios para el cabello
-Mayoreo desde Yiwu","hero_sub":"Pinzas de acetato · Mayoreo · OEM y ODM · Envío global","hero_cta":"Solicitar cotización","stat1_label":"Productos","stat2_num":"MOQ bajo","stat2_label":"Pedidos flexibles","stat3_num":"Exportación","stat3_label":"Exportación directa","products_kicker":"COLECCIONES","products_title":"Colecciones de productos","empty_text":"Aún no hay productos. Ingresa al «Modo administración» y sube las imágenes de tus productos para generar las tarjetas automáticamente.","admin_title":"Subir imágenes de productos","admin_hint":"Al seleccionar las imágenes se comprimen y se generan las tarjetas de producto automáticamente; puedes seleccionar varias y subirlas en una sola vez. El nombre del producto es opcional; la categoría determina la clasificación de la tarjeta.","contact_kicker":"CONTACTO","contact_title":"Pedidos personalizados y de mayoreo bienvenidos","contact_sub":"Yiwu Cenova Import and Export Co., Ltd. · Yiwu, Zhejiang","contact_email":"lunmontfa@gmail.com","footer_left":"© 2026 LUNMONT · Yiwu Cenova Import and Export Co., Ltd.","footer_right":"MAYOREO DE ACCESORIOS PARA EL CABELLO","seo_title":"Fabricante de pinzas y accesorios para el cabello | LUNMONT","seo_desc":"LUNMONT es un fabricante de pinzas y accesorios para el cabello en Yiwu que ofrece pinzas de acetato, pinzas de garra y pedidos de mayoreo personalizados con MOQ bajo. Solicita una cotización hoy.","filter_all":"Todos","form_title":"Enviar consulta","form_name":"Nombre","form_contact":"Correo electrónico o WhatsApp","form_msg":"N.º de artículo, cantidad, puerto de destino","form_submit":"Enviar consulta","wa_btn":"Consultar por WhatsApp","wa_phone":"8618268820516","foot_about":"Nosotros","foot_factory":"Fábrica","foot_certificates":"Certificados","foot_privacy":"Política de privacidad","foot_returns":"Devoluciones","foot_terms":"Términos del servicio"};
+const ES_CONTENT = {"nav_brand":"LUNMONT","nav_products":"Productos","nav_contact":"Contacto","hero_kicker":"ACCESORIOS PARA EL CABELLO · MAYOREO","hero_title":"Pinzas y accesorios para el cabello\nMayoreo desde Yiwu","hero_sub":"Pinzas de acetato · Mayoreo · OEM y ODM · Envío global","hero_cta":"Solicitar cotización","stat1_label":"Productos","stat2_num":"MOQ bajo","stat2_label":"Pedidos flexibles","stat3_num":"Exportación","stat3_label":"Exportación directa","products_kicker":"COLECCIONES","products_title":"Colecciones de productos","empty_text":"Aún no hay productos. Accede al «Modo administración» y sube las imágenes de tus productos para generar las tarjetas automáticamente.","admin_title":"Subir imágenes de productos","admin_hint":"Al seleccionar las imágenes se comprimen y se generan las tarjetas de producto automáticamente; puedes seleccionar varias y subirlas a la vez. El nombre del producto es opcional; la categoría determina la clasificación de la tarjeta.","contact_kicker":"CONTACTO","contact_title":"Pedidos personalizados y de mayoreo bienvenidos","contact_sub":"Yiwu Cenova Import and Export Co., Ltd. · Yiwu, Zhejiang","contact_email":"lunmontfa@gmail.com","footer_left":"© 2026 LUNMONT · Yiwu Cenova Import and Export Co., Ltd.","footer_right":"MAYOREO DE ACCESORIOS PARA EL CABELLO","seo_title":"Fabricante de pinzas y accesorios para el cabello | LUNMONT","seo_desc":"LUNMONT es un fabricante de pinzas y accesorios para el cabello de Yiwu que ofrece pinzas de acetato, pinzas de garra y pedidos de mayoreo personalizados con MOQ bajo. Solicita una cotización hoy.","filter_all":"Todos","form_title":"Enviar consulta","form_name":"Nombre","form_contact":"Correo electrónico o WhatsApp","form_msg":"Número de artículo, cantidad, puerto de destino","form_submit":"Enviar consulta","wa_btn":"Consultar por WhatsApp","wa_phone":"8618268820516","foot_about":"Sobre nosotros","foot_factory":"Fábrica","foot_certificates":"Certificaciones","foot_privacy":"Política de privacidad","foot_returns":"Devoluciones","foot_terms":"Términos del servicio"};
 const I18N_SCHEMA = `CREATE TABLE IF NOT EXISTS site_content_i18n (
   locale TEXT NOT NULL,
   key TEXT NOT NULL,
@@ -1642,7 +1641,7 @@ export default {
           const hHtml = new Headers(res.headers);
           hHtml.set('Content-Type', 'text/html; charset=utf-8');
           if (!html.includes('/i18n.js')) {
-            const injected = html.replace('</body>', '<script src="/i18n.js" defer></script></body>');
+            const injected = html.replace('</body>', '<script src="/i18n.js?v=20261130b" defer></script></body>');
             return new Response(injected, { status: 200, headers: hHtml });
           }
           return new Response(html, { status: 200, headers: hHtml });
