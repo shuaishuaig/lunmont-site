@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<!-- build-tag: 2026-11-26 layout-blocks-facets -->
+<!-- build-tag: 2026-12-01 es-autosync-restore -->
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Hair Clips & Hair Accessories Manufacturer | LUNMONT</title>
 <meta name="description" content="LUNMONT is a Yiwu hair clip and hair accessories manufacturer offering acetate clips, claw clips and custom wholesale orders with low MOQ. Request a quote today.">
@@ -633,7 +633,7 @@ body.has-snaps .hero .cap h1{font-size:clamp(28px,3vw,40px);line-height:1.32}
       <option value="base">基础（原版）</option>
       <option value="en">English</option>
       <option value="zh">中文</option>
-      <option value="ru">Русский</option>
+      <option value="es">Español</option>
     </select>
   </label>
   <button type="button" id="modeText" class="active">直接改字</button>
@@ -812,10 +812,10 @@ body.has-snaps .hero .cap h1{font-size:clamp(28px,3vw,40px);line-height:1.32}
     <a href="#products" data-content-key="nav_products">Products / 产品展示</a>
     <a href="/about">About</a>
     <a href="#contact" data-content-key="nav_contact">Contact / 联系我们</a>
-    <span class="lang-switch" id="langSwitch" aria-label="Language / 语言 / Язык">
+    <span class="lang-switch" id="langSwitch" aria-label="Language / 语言 / Español">
       <button type="button" data-lang="en" class="on" aria-pressed="true">EN</button>
       <button type="button" data-lang="zh" aria-pressed="false">中文</button>
-      <button type="button" data-lang="ru" aria-pressed="false">RU</button>
+      <button type="button" data-lang="es" aria-pressed="false">ES</button>
     </span>
     <a href="#" id="navOrders" hidden>我的订单</a>
     <span id="navTierTag" hidden title="当前显示批发价">批发价</span>
@@ -1053,19 +1053,19 @@ function adminKey(){ return sessionStorage.getItem('lunmont_admin_key') || ''; }
 
 /* ---- 多语言：访客展示语言与后台编辑语言分开存，切换一方不覆盖另一方 ----
    base = 历史主表（老工具不传 lang 时的行为，绝不自动迁移/覆盖）；
-   en/zh/ru = site_content_i18n 独立译文行，保存时只写当前语言。          */
+   en/zh/es = site_content_i18n 独立译文行，保存时只写当前语言。          */
 const LM_LANG_DISPLAY = 'lm_display_lang', LM_LANG_EDIT = 'lm_edit_lang';
-const LANG_LABELS = {base:'基础（原版）', en:'English', zh:'中文', ru:'Русский'};
+const LANG_LABELS = {base:'基础（原版）', en:'English', zh:'中文', es:'Español'};
 let displayLang = 'en', editLang = 'base';
 try{ displayLang = localStorage.getItem(LM_LANG_DISPLAY) || 'en'; }catch(e){}
 try{ editLang = localStorage.getItem(LM_LANG_EDIT) || 'base'; }catch(e){}
-if(['en','zh','ru'].indexOf(displayLang) < 0) displayLang = 'en';
-if(['base','en','zh','ru'].indexOf(editLang) < 0) editLang = 'base';
+if(['en','zh','es'].indexOf(displayLang) < 0) displayLang = 'en';
+if(['base','en','zh','es'].indexOf(editLang) < 0) editLang = 'base';
 try{
   const q = new URL(location.href).searchParams.get('lang');
   if(q){
     const ql = q.toLowerCase().trim();
-    if(['en','zh','ru'].indexOf(ql) >= 0){ displayLang = ql; editLang = ql; }
+    if(['en','zh','es'].indexOf(ql) >= 0){ displayLang = ql; editLang = ql; }
     else if(ql === 'base'){ editLang = 'base'; }
   }
 }catch(e){}
@@ -1076,9 +1076,9 @@ function langApiPath(path){
 }
 function paintLang(){
   const a = activeLang();
-  document.documentElement.lang = a === 'zh' ? 'zh-CN' : (a === 'ru' ? 'ru' : 'en');
+  document.documentElement.lang = a === 'zh' ? 'zh-CN' : (a === 'es' ? 'es' : 'en');
   const ol = document.querySelector('meta[property="og:locale"]');
-  if(ol) ol.content = a === 'zh' ? 'zh_CN' : (a === 'ru' ? 'ru_RU' : 'en_US');
+  if(ol) ol.content = a === 'zh' ? 'zh_CN' : (a === 'es' ? 'es_ES' : 'en_US');
   document.querySelectorAll('#langSwitch button').forEach(b=>{
     const on = b.dataset.lang === a;
     b.classList.toggle('on', on);
@@ -1219,8 +1219,13 @@ async function saveContent(){
     if(!r.ok) throw new Error(d.detail || d.error || r.status);
     contentCache = content; contentBaseline = content;
     applyContent(contentCache);
+    const sy = d.autoSync;
+    const syncMsg = sy
+      ? ((sy.en || sy.es) ? '；EN/ES 已同步('+(sy.en||0)+'/'+(sy.es||0)+')'
+        : (sy.error ? '；自动翻译未执行('+sy.error+')' : ''))
+      : '';
     setContentStatus('已保存'+LANG_LABELS[activeLang()]+'：'+
-      (activeLang()==='base' ? '基础文案更新' : '仅该语言访客刷新可见'),'ok');
+      (activeLang()==='base' ? '基础文案更新' : '仅该语言访客刷新可见')+syncMsg,'ok');
     notifyWorkbench('content');
   }catch(e){ setContentStatus('保存失败：' + String(e.message||e).slice(0,60),'err'); }
   finally{ btn.disabled = false; }
@@ -1258,7 +1263,7 @@ function contentDirty(){
   catch(e){ return false; }
 }
 async function switchDisplayLang(l){
-  if(['en','zh','ru'].indexOf(l) < 0 || l === activeLang()) return;
+  if(['en','zh','es'].indexOf(l) < 0 || l === activeLang()) return;
   displayLang = l;
   try{ localStorage.setItem(LM_LANG_DISPLAY, l); }catch(e){}
   try{
@@ -3000,7 +3005,7 @@ function exitEditMode(){
   try {
     const u = new URL(location.href);
     u.searchParams.delete('admin');
-    if(['en','zh','ru'].indexOf(displayLang) >= 0) u.searchParams.set('lang', displayLang);
+    if(['en','zh','es'].indexOf(displayLang) >= 0) u.searchParams.set('lang', displayLang);
     history.replaceState(null,'',u.pathname + (u.search||'') + u.hash);
   } catch(e){}
 }
