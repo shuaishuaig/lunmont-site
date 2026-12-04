@@ -5,7 +5,7 @@
 // 关键：门禁在服务端 —— 所有写接口不论走哪个前端都先过 checkAdmin，
 // 前端登录只决定「能不能拿到输入框」，绝不承担鉴权职责。
 
-// build-tag: 2026-11-30 all-pages-es-autosync canonical-www-v1
+// build-tag: 2026-12-04 all-pages-es-autosync i18n-16lang
 const MAX_IMAGE = 700000; // dataURL char cap, keeps request body < 1MiB
 const MAX_CONTENT_VALUE = 4000;
 
@@ -199,8 +199,11 @@ const VERSIONS_SCHEMA = `CREATE TABLE IF NOT EXISTS content_versions (
 const PAGE = 'home';
 // 'base' = 历史单语主表（site_content），保持兼容：老工具不传 lang 时行为完全不变。
 // en/zh/es = 独立 i18n 行，编辑某语言绝不覆盖其它语言或主表原文。
+// 2026-12-04 多语言全量：+13 语言（阿/葡/俄/日/韩/德/法/印尼/越/泰/马来/菲/意），
+// 译文行同样存 site_content_i18n；缺行按 deriveLocaleValue 回退英文，绝不串语言。
 const LOCALE = 'base';
-const LOCALES = ['en', 'zh', 'es'];
+const EXTRA_LOCALES = ['ar', 'pt', 'ru', 'ja', 'ko', 'de', 'fr', 'id', 'vi', 'th', 'ms', 'fil', 'it'];
+const LOCALES = ['en', 'zh', 'es'].concat(EXTRA_LOCALES);
 // 西语兜底译文：D1 没有 es 行时展示这里；管理员保存的 es 行优先。
 const ES_CONTENT = {"nav_brand":"LUNMONT","nav_products":"Productos","nav_contact":"Contacto","hero_kicker":"ACCESORIOS PARA EL CABELLO · MAYOREO","hero_title":"Pinzas y accesorios para el cabello\nMayoreo desde Yiwu","hero_sub":"Pinzas de acetato · Mayoreo · OEM y ODM · Envío global","hero_cta":"Solicitar cotización","stat1_label":"Productos","stat2_num":"MOQ bajo","stat2_label":"Pedidos flexibles","stat3_num":"Exportación","stat3_label":"Exportación directa","products_kicker":"COLECCIONES","products_title":"Colecciones de productos","empty_text":"Aún no hay productos. Accede al «Modo administración» y sube las imágenes de tus productos para generar las tarjetas automáticamente.","admin_title":"Subir imágenes de productos","admin_hint":"Al seleccionar las imágenes se comprimen y se generan las tarjetas de producto automáticamente; puedes seleccionar varias y subirlas a la vez. El nombre del producto es opcional; la categoría determina la clasificación de la tarjeta.","contact_kicker":"CONTACTO","contact_title":"Pedidos personalizados y de mayoreo bienvenidos","contact_sub":"Yiwu Cenova Import and Export Co., Ltd. · Yiwu, Zhejiang","contact_email":"lunmontfa@gmail.com","footer_left":"© 2026 LUNMONT · Yiwu Cenova Import and Export Co., Ltd.","footer_right":"MAYOREO DE ACCESORIOS PARA EL CABELLO","seo_title":"Fabricante de pinzas y accesorios para el cabello | LUNMONT","seo_desc":"LUNMONT es un fabricante de pinzas y accesorios para el cabello de Yiwu que ofrece pinzas de acetato, pinzas de garra y pedidos de mayoreo personalizados con MOQ bajo. Solicita una cotización hoy.","filter_all":"Todos","form_title":"Enviar consulta","form_name":"Nombre","form_contact":"Correo electrónico o WhatsApp","form_msg":"Número de artículo, cantidad, puerto de destino","form_submit":"Enviar consulta","wa_btn":"Consultar por WhatsApp","wa_phone":"8618268820516","foot_about":"Sobre nosotros","foot_factory":"Fábrica","foot_certificates":"Certificaciones","foot_privacy":"Política de privacidad","foot_returns":"Devoluciones","foot_terms":"Términos del servicio"};
 const I18N_SCHEMA = `CREATE TABLE IF NOT EXISTS site_content_i18n (
@@ -1834,7 +1837,7 @@ export default {
             try { html = injectCk(html, await ssrContentMap(env)); } catch (e) { /* 注入失败原样返回 */ }
           }
           if (!html.includes('/i18n.js')) {
-            const injected = html.replace('</body>', '<script src="/i18n.js?v=20261130d" defer></script></body>');
+            const injected = html.replace('</body>', '<script src="/i18n.js?v=20261204a" defer></script></body>');
             return new Response(injected, { status: 200, headers: hHtml });
           }
           return new Response(html, { status: 200, headers: hHtml });
