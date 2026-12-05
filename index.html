@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<!-- build-tag: 2026-12-05 rotate-key-safe-update -->
+<!-- build-tag: 2026-12-06 orders-csv-export inquiry-status-board rotate-key -->
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Hair Clips & Hair Accessories Manufacturer | LUNMONT</title>
 <meta name="description" content="LUNMONT is a Yiwu hair clip and hair accessories manufacturer offering acetate clips, claw clips and custom wholesale orders with low MOQ. Request a quote today.">
@@ -186,6 +186,11 @@
   .mp-name .idx{display:inline-flex;width:18px;height:18px;align-items:center;justify-content:center;background:#d85a30;color:#fff;border-radius:50%;font-size:11px}
   .mp-name .mp-cur{color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:190px}
   .mp-name .mp-del{margin-left:auto;border:none;background:transparent;color:#a33;cursor:pointer;font-size:12px}
+  /* 询盘状态徽章（P0-2）：三色区分待处理/已回复/已归档，紧凑下拉 */
+  .mp-name .inq-st{border:1px solid var(--line);border-radius:12px;font-size:11px;padding:2px 5px;cursor:pointer;background:transparent;font-family:inherit;max-width:none;flex:0 0 auto}
+  .mp-name .inq-st-new{color:#b9770e;border-color:#b9770e}
+  .mp-name .inq-st-replied{color:#1e7a44;border-color:#1e7a44}
+  .mp-name .inq-st-archived{color:var(--muted)}
   .markpanel input{width:100%;padding:7px 9px;border:1px solid #4a382d;background:#2e2119;font-size:13px}
   .markpanel .mp-hint{margin-top:6px}
   .markpanel .mp-direct{background:#f6fbf8;border-color:#a9cfc0}
@@ -718,12 +723,12 @@ body.has-snaps .hero .cap h1{font-size:clamp(28px,3vw,40px);line-height:1.32}
   <div class="ai-status" id="layStatus"></div>
 </div>
 <div class="markpanel sans" id="inqPanel" hidden>
-  <div class="mp-head"><b>访客询盘</b><span><button type="button" id="inqRefresh">刷新</button><button type="button" id="inqClose">关闭</button></span></div>
+  <div class="mp-head"><b>访客询盘</b><span><select id="inqFilter" title="按状态筛选" style="font-size:12px;padding:3px 6px"><option value="">全部状态</option><option value="new">待处理 New</option><option value="replied">已回复 Replied</option><option value="archived">已归档 Archived</option></select> <button type="button" id="inqRefresh">刷新</button><button type="button" id="inqClose">关闭</button></span></div>
   <div id="inqList"></div>
   <div class="ai-status" id="inqPanelStatus"></div>
 </div>
 <div class="markpanel sans" id="shopAdminPanel" hidden>
-  <div class="mp-head"><b>商城管理 · 订单 / 客户 / 收款</b><span><button type="button" id="saRefresh">刷新</button><button type="button" id="saClose">关闭</button></span></div>
+  <div class="mp-head"><b>商城管理 · 订单 / 客户 / 收款</b><span><button type="button" id="saExport" title="导出当前订单列表为 CSV（明细逐行，UTF-8 BOM，Excel 直接打开）">导出 CSV</button><button type="button" id="saRefresh">刷新</button><button type="button" id="saClose">关闭</button></span></div>
   <div class="shop-tabs"><button type="button" class="on" id="saTabOrders">订单</button><button type="button" id="saTabCustomers">客户</button><button type="button" id="saTabSettings">收款设置</button></div>
   <div id="saOrders">
     <div class="so-thead"><span>订单号</span><span>客户</span><span>金额</span><span>状态</span><span>操作</span></div>
@@ -2743,16 +2748,34 @@ function inqPanelStatus(t, cls){ const s=$('#inqPanelStatus'); s.textContent=t; 
 function renderInqList(){
   const box=$('#inqList'); box.innerHTML='';
   if(!inqItems.length){ const p=document.createElement('div'); p.className='ai-status'; p.textContent='暂无询盘。'; box.appendChild(p); return; }
-  inqItems.forEach(q=>{
+  // 状态筛选（P0-2）：全部 / new / replied / archived
+  const f=(($('#inqFilter')||{}).value)||'';
+  const shown = f? inqItems.filter(q=>(q.status||'new')===f) : inqItems;
+  if(!shown.length){ const p=document.createElement('div'); p.className='ai-status'; p.textContent='当前筛选下没有询盘。'; box.appendChild(p); return; }
+  const ST_ZH2={new:'待处理',replied:'已回复',archived:'已归档'};
+  shown.forEach(q=>{
+    const st=q.status||'new';
     const div=document.createElement('div'); div.className='mp-item';
     const head=document.createElement('div'); head.className='mp-name';
     const nm=document.createElement('span'); nm.textContent=(q.name||'匿名')+' · '+(q.contact||'');
+    const badge=document.createElement('select'); badge.type='button'; badge.dataset.id=q.id; badge.className='inq-st inq-st-'+st;
+    badge.title='询盘状态：待处理 → 已回复 → 已归档';
+    badge.innerHTML=['new','replied','archived'].map(s=>'<option value="'+s+'"'+(s===st?' selected':'')+'>'+ST_ZH2[s]+' '+s+'</option>').join('');
     const del=document.createElement('button'); del.type='button'; del.className='mp-del'; del.dataset.id=q.id; del.textContent='删除';
-    head.appendChild(nm); head.appendChild(del);
+    head.appendChild(badge); head.appendChild(nm); head.appendChild(del);
     const tm=document.createElement('div'); tm.className='mp-cur'; tm.textContent=q.created_at||'';
     const ms=document.createElement('div'); ms.style.whiteSpace='pre-line'; ms.textContent=q.message||'';
     div.appendChild(head); div.appendChild(tm); div.appendChild(ms);
     if(q.product){ const tg=document.createElement('div'); tg.className='mp-cur'; tg.textContent='关联款：'+q.product; div.appendChild(tg); }
+    // 内部备注：默认显示已存值；点「备注」展开输入
+    const note=document.createElement('div'); note.className='mp-cur';
+    note.textContent = q.admin_note? ('📝 '+q.admin_note) : '';
+    note.style.cssText='color:#8367b5;font-size:12px;max-width:none;white-space:normal;overflow:visible;text-overflow:clip';
+    div.appendChild(note);
+    const nbtn=document.createElement('button'); nbtn.type='button'; nbtn.dataset.id=q.id;
+    nbtn.textContent = q.admin_note? '改备注' : '加备注';
+    nbtn.className='ghost'; nbtn.style.cssText='font-size:11px;margin-top:4px';
+    div.appendChild(nbtn);
     box.appendChild(div);
   });
   // 铁律：innerHTML 重建的列表，事件绑定写在重建函数末尾
@@ -2760,6 +2783,25 @@ function renderInqList(){
     b.disabled=true;
     const r=await api('/inquiries?id='+encodeURIComponent(b.dataset.id),{method:'DELETE'});
     if(r.ok) loadInquiries(); else { inqPanelStatus('删除失败','err'); b.disabled=false; }
+  });
+  // 状态流转：改选即保存（服务端只认 new/replied/archived 三值）
+  box.querySelectorAll('.inq-st').forEach(sel=>sel.onchange=async()=>{
+    sel.disabled=true;
+    const r=await api('/inquiries/update',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({id:Number(sel.dataset.id),status:sel.value})});
+    if(r.ok){ const q=inqItems.find(x=>x.id==sel.dataset.id); if(q) q.status=sel.value; renderInqList(); }
+    else { inqPanelStatus('状态保存失败','err'); sel.disabled=false; }
+  });
+  // 备注编辑
+  box.querySelectorAll('button.ghost').forEach(b=>b.onclick=async()=>{
+    const q=inqItems.find(x=>x.id==b.dataset.id); if(!q) return;
+    const v=prompt('内部备注（仅管理端可见）：', q.admin_note||'');
+    if(v===null) return;
+    b.disabled=true;
+    const r=await api('/inquiries/update',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({id:q.id,admin_note:v.trim()})});
+    if(r.ok){ const d=await r.json().catch(()=>({})); if(d.inquiry) Object.assign(q,d.inquiry); renderInqList(); }
+    else { inqPanelStatus('备注保存失败','err'); b.disabled=false; }
   });
 }
 async function loadInquiries(){
@@ -2781,6 +2823,7 @@ $('#inqToggle').onclick=()=>{
 };
 $('#inqClose').onclick=()=>{ $('#inqPanel').hidden=true; };
 $('#inqRefresh').onclick=loadInquiries;
+$('#inqFilter').onchange=renderInqList;
 
 /* 回到顶部 */
 window.addEventListener('scroll',()=>{ $('#toTop').classList.toggle('show', window.scrollY>600); },{passive:true});
@@ -3462,6 +3505,35 @@ $('#shopAdminToggle').onclick=()=>{
 };
 $('#saClose').onclick=()=>{ $('#shopAdminPanel').hidden=true; };
 $('#saRefresh').onclick=loadShopAdmin;
+/* ---- 订单导出 CSV（2026-12-06 P0-1）----
+   明细逐行展开（一单多 SKU 多行），列头英文（对接海外货代/财务口径），
+   UTF-8 BOM 让 Excel 双击不乱码；导的是当前已加载列表（saOrders），不另发请求。 */
+$('#saExport').onclick=()=>{
+  if(!saOrders.length){ saStatus('没有订单可导出','err'); return; }
+  const q=s=>{ s=String(s==null?'':s); return /[",\n]/.test(s)? '"'+s.replace(/"/g,'""')+'"' : s; };
+  const head=['Order No.','Date','Status','Pay Method','Pay Ref','Customer Email','Customer Name','Company',
+              'Ship Name','Ship Phone','Ship Country','Ship Address','Order Note','Receipt',
+              'SKU','Product','Qty','Unit Price USD','Line Total USD','Order Total USD'];
+  const lines=[head.join(',')];
+  for(const o of saOrders){
+    const items=(o.items&&o.items.length)?o.items:[null];
+    for(const it of items){
+      lines.push([o.num,(o.created_at||'').replace(' ','T'),o.status,o.pay_method||'',o.pay_ref||'',
+        (o.customer&&o.customer.email)||'',(o.customer&&o.customer.name)||'',(o.customer&&o.customer.company)||'',
+        o.ship_name||'',o.ship_phone||'',o.ship_country||'',o.ship_address||'',o.note||'',o.receipt||'',
+        it?(it.sku||String(it.id)):'',it?(it.name||''):'',it?(it.qty||0):'',
+        it?((it.price_cents||0)/100).toFixed(2):'',it?(((it.price_cents||0)*(it.qty||0))/100).toFixed(2):'',
+        o.total||'0.00'].map(q).join(','));
+    }
+  }
+  const blob=new Blob(['\ufeff'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'});
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);
+  a.download='lunmont-orders-'+new Date().toISOString().slice(0,10)+'.csv';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+  saStatus('已导出 '+saOrders.length+' 单（明细行 '+ (lines.length-1) +' 条）','ok');
+};
 [['saTabOrders','orders'],['saTabCustomers','customers'],['saTabSettings','settings']].forEach(([id,k])=>{
   $('#'+id).onclick=()=>{ saTab=k;
     ['saTabOrders','saTabCustomers','saTabSettings'].forEach(x=>$('#'+x).classList.remove('on'));
