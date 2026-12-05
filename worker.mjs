@@ -5,7 +5,7 @@
 // 关键：门禁在服务端 —— 所有写接口不论走哪个前端都先过 checkAdmin，
 // 前端登录只决定「能不能拿到输入框」，绝不承担鉴权职责。
 
-// build-tag: 2026-12-06 waveB ship-tracking order-events email-templates
+// build-tag: 2026-12-06 waveC rfm customer-prices cust-detail tags
 const MAX_IMAGE = 700000; // dataURL char cap, keeps request body < 1MiB
 const MAX_CONTENT_VALUE = 4000;
 
@@ -904,8 +904,31 @@ const CUSTOMERS_SCHEMA = `CREATE TABLE IF NOT EXISTS customers (
 const CUSTOMERS_DDL = [
   "ALTER TABLE customers ADD COLUMN tier TEXT NOT NULL DEFAULT 'retail'",
   'ALTER TABLE customers ADD COLUMN active INTEGER NOT NULL DEFAULT 1',
-  "ALTER TABLE customers ADD COLUMN admin_note TEXT NOT NULL DEFAULT ''"
+  "ALTER TABLE customers ADD COLUMN admin_note TEXT NOT NULL DEFAULT ''",
+  // 波C-1：手动标签（逗号分隔，配合 RFM 自动分层做群发筛选）
+  "ALTER TABLE customers ADD COLUMN tags TEXT NOT NULL DEFAULT ''"
 ];
+
+// 波C-2：一客一价。批发老客户逐 SKU 专属价（USD），命中即优先于零售/批发档。
+const CUSTOMER_PRICES_SCHEMA = `CREATE TABLE IF NOT EXISTS customer_prices (
+  customer_id INTEGER NOT NULL,
+  sku TEXT NOT NULL,
+  price REAL NOT NULL DEFAULT 0,
+  updated_at TEXT DEFAULT (datetime('now')),
+  PRIMARY KEY (customer_id, sku)
+)`;
+async function customerPriceMap(env, customerId) {
+  const m = {};
+  if (!customerId) return m;
+  try {
+    const r = await env.DB.prepare('SELECT sku, price FROM customer_prices WHERE customer_id=?').bind(customerId).all();
+    for (const row of (r.results || [])) {
+      const p = Number(row.price || 0);
+      if (row.sku && p > 0) m[String(row.sku)] = p;
+    }
+  } catch (e) { /* 表未建/查询失败 = 无专属价，零售链不受影响 */ }
+  return m;
+}
 
 const SESSIONS_SCHEMA = `CREATE TABLE IF NOT EXISTS cust_sessions (
   token TEXT PRIMARY KEY,
@@ -972,7 +995,8 @@ async function ensureShop(env) {
     env.DB.prepare(CUSTOMERS_SCHEMA),
     env.DB.prepare(SESSIONS_SCHEMA),
     env.DB.prepare(ORDERS_SCHEMA),
-    env.DB.prepare(ORDER_EVENTS_SCHEMA)
+    env.DB.prepare(ORDER_EVENTS_SCHEMA),
+    env.DB.prepare(CUSTOMER_PRICES_SCHEMA)
   ]);
   // 老库补列：逐条跑，已存在会抛错，吞掉即可（列已在 = 目标状态已达成）。
   // 不能塞进上面的 batch：batch 是原子的，一条 ALTER 失败会连带 CREATE 一起回滚。
@@ -1191,13 +1215,17 @@ async function createOrder(env, customerId, body, tier) {
     ).bind(...ids).all();
   }
   const byId = new Map((found.results || []).map(p => [p.id, p]));
+  // 波C-2：一客一价（服务端权威，按 sku 命中即覆盖零售/批发档）
+  const cpMap = await customerPriceMap(env, customerId);
   let subtotal = 0;
   const snapshot = [];
   for (const w of want) {
     const p = byId.get(w.id);
     if (!p) return { error: 'product not found: ' + w.id, status: 404 };
     const whole = Number(p.price_wholesale || 0);
-    const unit = (useWholesale && whole > 0) ? whole : Number(p.price || 0);
+    let unit = (useWholesale && whole > 0) ? whole : Number(p.price || 0);
+    const cp = p.sku ? cpMap[String(p.sku)] : 0;
+    if (cp > 0) unit = cp;
     const cents = Math.round(unit * 100);
     if (cents <= 0) return { error: 'product not priced: ' + (p.sku || p.id), status: 400 };
     subtotal += cents * w.qty;
@@ -2133,13 +2161,17 @@ export default {
       // 批发档客户看到的价格换成 price_wholesale（为 0 时保持零售价）。
       // 会话探测失败一律当零售客，绝不因为鉴权异常把批发价漏给访客。
       let viewerTier = 'retail';
+      let viewerCust = null;
       if (url.searchParams.get('tier') === 'auto') {
         try {
           await ensureShop(env);
           const vc = await currentCustomer(env, request);
           if (vc && vc.tier === 'wholesale') viewerTier = 'wholesale';
+          viewerCust = vc || null;
         } catch (e) { viewerTier = 'retail'; }
       }
+      // 波C-2：登录客户的专属价（sku 级）参与展示价计算，优先级最高
+      const cpMap = viewerCust ? await customerPriceMap(env, viewerCust.id) : {};
       out.tier = viewerTier;
       // 变体分组视图：同一 parent_sku 的行收成一张卡（父行自身带图，作为卡片主图）。
       // parent_sku 为空的行各自独立成卡 —— 老数据行为完全不变。
@@ -2173,12 +2205,22 @@ export default {
           if (pv > 0 && (!card.price || pv < card.price)) card.price = pv;
           const pw = Number(p.price_wholesale || 0);
           if (pw > 0 && (!card.price_wholesale || pw < card.price_wholesale)) card.price_wholesale = pw;
+          // 波C-2：专属价（花色级 + 卡级最低）
+          const cp = cpMap[String(p.sku || '')] || 0;
+          if (cp > 0) {
+            card.variants[card.variants.length - 1].price = cp;
+            if (!card.custom_min || cp < card.custom_min) card.custom_min = cp;
+          }
         }
         // 批发档覆盖：接口明确换了价就删掉零售价，避免前端两套价并存导致显示错乱
         if (viewerTier === 'wholesale') {
           for (const card of byKey.values()) {
             if (card.price_wholesale > 0) { card.price = card.price_wholesale; card.tier = 'wholesale'; }
           }
+        }
+        // 专属价最优先（覆盖批发档显示），并打标供前端显示 "Your price"
+        for (const card of byKey.values()) {
+          if (card.custom_min > 0) { card.price = card.custom_min; card.tier = 'custom'; }
         }
         // 花色名从名称末尾提取（「… 粉红色5.9cm」-> 粉红色5.9cm），前端直接显示
         for (const card of byKey.values()) {
@@ -2904,18 +2946,107 @@ export default {
         return json({ ok: true, order: orderRow(fresh) });
       }
 
-      // 客户列表（注册时长、订单数、累计金额、当前档位、是否停用）
+      // 客户列表（注册时长、订单数、累计金额、当前档位、是否停用 + 波C-1 RFM 分层/标签）
       if (route === '/shop-admin/customers' && method === 'GET') {
         const r = await env.DB.prepare(
           'SELECT c.id, c.email, c.name, c.company, c.country, c.phone, c.created_at, ' +
           "COALESCE(c.tier,'retail') AS tier, COALESCE(c.active,1) AS active, " +
-          "COALESCE(c.admin_note,'') AS admin_note, " +
+          "COALESCE(c.admin_note,'') AS admin_note, COALESCE(c.tags,'') AS tags, " +
           'COUNT(o.id) AS order_count, COALESCE(SUM(CASE WHEN o.status IN ' +
-          "('paid','processing','shipped','delivered') THEN o.total_cents ELSE 0 END),0) AS paid_cents " +
+          "('paid','processing','shipped','delivered') THEN o.total_cents ELSE 0 END),0) AS paid_cents, " +
+          "MAX(CASE WHEN o.status IN ('paid','processing','shipped','delivered') THEN o.created_at END) AS last_paid_at " +
           'FROM customers c LEFT JOIN orders o ON o.customer_id = c.id ' +
           'GROUP BY c.id ORDER BY c.id DESC LIMIT 500'
         ).all();
-        return json({ customers: (r.results || []).map(c => Object.assign({}, c, { paid: money(c.paid_cents) })) });
+        const nowMs = Date.now();
+        const seg = (c) => {
+          const days = c.last_paid_at
+            ? (nowMs - Date.parse(c.last_paid_at.replace(' ', 'T') + 'Z')) / 86400000 : 1e9;
+          if (!c.order_count || !c.last_paid_at) return 'lead';          // 注册未买
+          if (days <= 30 && c.paid_cents >= 50000) return 'whale';       // 30 天内 + 累计 $500+
+          if (days <= 45) return 'active';
+          if (days > 120) return 'sleeping';
+          return 'occasional';
+        };
+        return json({ customers: (r.results || []).map(c => Object.assign({}, c,
+          { paid: money(c.paid_cents), segment: seg(c) })) });
+      }
+
+      // 波C-2：客户专属价 列表/批量保存/删除
+      if (route === '/shop-admin/customer-prices' && method === 'GET') {
+        const id = Number(url.searchParams.get('id'));
+        if (!Number.isInteger(id) || id <= 0) return json({ error: 'invalid id' }, 400);
+        const r = await env.DB.prepare(
+          'SELECT sku, price, updated_at FROM customer_prices WHERE customer_id=? ORDER BY sku'
+        ).bind(id).all();
+        return json({ prices: r.results || [] });
+      }
+      if (route === '/shop-admin/customer-prices' && method === 'POST') {
+        let body; try { body = await request.json(); } catch { return json({ error: 'invalid json' }, 400); }
+        const id = Number(body && body.id);
+        if (!Number.isInteger(id) || id <= 0) return json({ error: 'invalid id' }, 400);
+        const cur = await env.DB.prepare('SELECT id FROM customers WHERE id=?').bind(id).first();
+        if (!cur) return json({ error: 'not found' }, 404);
+        const stmts = [];
+        for (const it of (Array.isArray(body.items) ? body.items : []).slice(0, 500)) {
+          const sku = String((it && it.sku) || '').trim().slice(0, 80);
+          if (!sku) continue;
+          const price = Number(it && it.price);
+          if (!(price > 0) || price > 1e6) {   // price<=0 = 删除该 SKU 专属价
+            stmts.push(env.DB.prepare('DELETE FROM customer_prices WHERE customer_id=? AND sku=?').bind(id, sku));
+            continue;
+          }
+          stmts.push(env.DB.prepare(
+            'INSERT INTO customer_prices (customer_id, sku, price, updated_at) VALUES (?,?,?,datetime(\'now\')) ' +
+            'ON CONFLICT(customer_id, sku) DO UPDATE SET price=excluded.price, updated_at=datetime(\'now\')'
+          ).bind(id, sku, Math.round(price * 100) / 100));
+        }
+        if (stmts.length) await env.DB.batch(stmts);
+        return json({ ok: true, saved: stmts.length });
+      }
+
+      // 波C-3：客户详情（复购分析：间隔/主力品类/最近订单）
+      if (route === '/shop-admin/customer-detail' && method === 'GET') {
+        const id = Number(url.searchParams.get('id'));
+        if (!Number.isInteger(id) || id <= 0) return json({ error: 'invalid id' }, 400);
+        const c = await env.DB.prepare(
+          "SELECT id, email, name, company, country, phone, created_at, COALESCE(tier,'retail') AS tier, " +
+          "COALESCE(tags,'') AS tags, COALESCE(admin_note,'') AS admin_note FROM customers WHERE id=?"
+        ).bind(id).first();
+        if (!c) return json({ error: 'not found' }, 404);
+        const ords = await env.DB.prepare(
+          "SELECT num, status, total_cents, items_json, created_at FROM orders WHERE customer_id=? ORDER BY id DESC LIMIT 50"
+        ).bind(id).all();
+        const list = ords.results || [];
+        const dates = list.map(o2 => o2.created_at).sort();
+        let avgGap = 0;
+        if (dates.length >= 2) {
+          let sum = 0;
+          for (let i = 1; i < dates.length; i++) {
+            sum += (Date.parse(dates[i].replace(' ', 'T') + 'Z') - Date.parse(dates[i - 1].replace(' ', 'T') + 'Z')) / 86400000;
+          }
+          avgGap = Math.round(sum / (dates.length - 1));
+        }
+        const catMap = {};
+        for (const o2 of list) {
+          let its = []; try { its = JSON.parse(o2.items_json) || []; } catch (e) {}
+          for (const it of its) {
+            const key = String(it.category || (it.name || '').slice(0, 24) || 'other');
+            catMap[key] = (catMap[key] || 0) + Number(it.qty || 1);
+          }
+        }
+        return json({
+          customer: c,
+          stats: {
+            orders: list.length,
+            paid_cents: list.reduce((a, o2) => a + (['paid', 'processing', 'shipped', 'delivered'].indexOf(o2.status) >= 0 ? o2.total_cents : 0), 0),
+            avg_gap_days: avgGap,
+            top_categories: Object.keys(catMap).sort((a, b) => catMap[b] - catMap[a]).slice(0, 5).map(k => ({ cat: k, qty: catMap[k] }))
+          },
+          recent_orders: list.slice(0, 10).map(o2 => ({
+            num: o2.num, status: o2.status, total: money(o2.total_cents), created_at: o2.created_at
+          }))
+        });
       }
 
       // 后台开号（批发老客户用）：管理员直接建账户并指定档位，不走公开注册。
@@ -2971,6 +3102,12 @@ export default {
         }
         if (body.admin_note !== undefined) {
           sets.push('admin_note=?'); vals.push(String(body.admin_note || '').trim().slice(0, 500));
+        }
+        // 波C-1：手动标签（逗号分隔，去重去空，单个≤24字，最多10个）
+        if (body.tags !== undefined) {
+          const arr = Array.from(new Set(String(body.tags || '').split(/[,，;；]/)
+            .map(s => s.trim().slice(0, 24)).filter(Boolean)).values()).slice(0, 10);
+          sets.push('tags=?'); vals.push(arr.join(','));
         }
         if (body.password !== undefined && String(body.password) !== '') {
           const p = String(body.password);
