@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<!-- build-tag: 2026-12-06 orders-csv inquiry-board stats-dashboard -->
+<!-- build-tag: 2026-12-06 ga4-events analytics-settings stats-dashboard -->
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Hair Clips & Hair Accessories Manufacturer | LUNMONT</title>
 <meta name="description" content="LUNMONT is a Yiwu hair clip and hair accessories manufacturer offering acetate clips, claw clips and custom wholesale orders with low MOQ. Request a quote today.">
@@ -792,6 +792,15 @@ body.has-snaps .hero .cap h1{font-size:clamp(28px,3vw,40px);line-height:1.32}
       <label>接收新订单通知的邮箱</label><input type="email" id="saNotify" maxlength="160">
       <label>发件地址（已验证域名邮箱）</label><input type="email" id="saFrom" maxlength="160">
       <button type="button" class="shop-btn" id="saMailSave" style="max-width:220px">保存邮件设置</button>
+    </div>
+    <div class="sp-sec">Google Analytics 4 / Search Console（P0-5）</div>
+    <div class="shop-form" style="max-width:560px">
+      <label>GA4 Measurement ID（形如 G-XXXXXXXXXX，留空=关闭埋点）</label>
+      <input type="text" id="saGa4" maxlength="40" placeholder="G-1A2B3C4D5E" autocomplete="off">
+      <label>Search Console 验证码（google-site-verification 的 content 值）</label>
+      <input type="text" id="saGsc" maxlength="120" autocomplete="off" placeholder="在 SC「HTML 标记」验证方式里复制">
+      <div class="shop-hint">用法：Search Console 添加资源 https://www.lunmont.com/ → 验证方式选「HTML 标记」→ 复制 content 值粘贴到这里保存 → 回 SC 点验证。GA4 建流（Web 渠道）后把 Measurement ID 填这里，全站自动加载并上报 view_item / add_to_cart / begin_checkout / place_order / purchase / generate_lead。</div>
+      <button type="button" class="shop-btn" id="saAnalyticsSave" style="max-width:220px">保存 Analytics 设置</button>
     </div>
   </div>
   <div class="ai-status" id="saStatus"></div>
@@ -2748,6 +2757,7 @@ $('#inqForm').onsubmit=async e=>{
       body:JSON.stringify({name:$('#inqName').value.trim(),contact:$('#inqContact').value.trim(),
         message:(inqProduct? '【'+inqProduct+'】' : '')+msg,product:inqProduct})});
     if(r.ok){ st.textContent='询盘已送达，我们通常在 24 小时内回复。Inquiry received — we reply within 24h.'; st.className='inq-status ok';
+      lmEvent('generate_lead',{contact_method:'form',product:inqProduct||''});
       $('#inqForm').reset(); inqProduct=''; $('#inqTag').hidden=true; }
     else if(r.status===429){ st.textContent='发送过于频繁，请稍后再试或直接邮件。'; st.className='inq-status err'; }
     else { const mn=document.querySelector('[data-content-key="contact_email"]'); st.textContent='发送失败，请直接邮件联系 '+((mn&&(mn.dataset.mail||mn.textContent))||'lunmontfa@gmail.com').trim()+'。'; st.className='inq-status err'; }
@@ -3190,6 +3200,7 @@ function cartAdd(it){
   if(ex) ex.qty=Math.min(ex.qty+1, 999999);
   else cart.push({id, sku:it.sku||'', name:(it.name||'').slice(0,120), image:it.image||'', price, qty:1});
   cartSave(); toast('已加入购物车：'+(it.sku||'')+' ×1','ok');
+  lmEvent('add_to_cart',{item_name:(it.name||'').slice(0,120),item_id:it.sku||String(id),price:price,currency:'USD',quantity:1});
 }
 function toast(msg, cls){
   let t=document.getElementById('shopToast');
@@ -3347,6 +3358,7 @@ $('#cartCheckout').onclick=async ()=>{
   if(!cart.length){ toast('购物车为空','err'); return; }
   if(!me){ openOnly('authPanel'); toast('请先登录/注册买家账号','ok'); return; }
   cartOpen(false);
+  lmEvent('begin_checkout',{value:cartSum(),currency:'USD',item_count:cart.length});
   await loadPayCfg(); paintPayOpts();
   $('#coSum').textContent=cart.length+' 个条目 · 合计 $'+cartSum().toFixed(2)+' USD（运费按实际渠道另议）';
   if(me){ $('#coName').value=$('#coName').value||me.name||''; $('#coPhone').value=$('#coPhone').value||me.phone||''; $('#coCountry').value=$('#coCountry').value||me.country||''; }
@@ -3422,6 +3434,7 @@ function paintReceiptForm(o){
 function finishCheckout(o){
   closeAllShop();
   toast('订单 '+o.num+' 提交成功','ok');
+  lmEvent('place_order',{transaction_id:o.num,value:Number(o.total)||0,currency:'USD',items:(o.items||[]).map(i=>({item_name:i.name,item_id:i.sku||String(i.id),price:i.price_cents?i.price_cents/100:i.price,quantity:i.qty||1}))});
   ordersOpen();
 }
 
@@ -3494,7 +3507,7 @@ async function paypalResume(num, btn){
     const r=await fetch('/api/shop/paypal/capture',{method:'POST',credentials:'same-origin',
       headers:{'Content-Type':'application/json'},body:JSON.stringify({num})});
     const d=await r.json().catch(()=>({}));
-    if(r.ok&&d.ok){ toast('支付成功，订单 '+num+' 已确认','ok'); }
+    if(r.ok&&d.ok){ toast('支付成功，订单 '+num+' 已确认','ok'); lmEvent('purchase',{transaction_id:num,value:Number(d.order&&d.order.total)||0,currency:'USD'}); }
     else toast('支付确认未完成：'+(d.error||r.status)+'（订单保留，可稍后重试或改汇款）','err');
     loadOrders();
   })();
@@ -3507,6 +3520,9 @@ async function meInit(){
   }catch(e){}
   afterAuth();
 }
+
+/* ---- GA4 事件助手（2026-12-06 P0-5）：gtag 未加载时静默跳过，绝不报错 ---- */
+window.lmEvent=function(name,params){ try{ if(typeof gtag==='function') gtag('event',name,params||{}); }catch(e){} };
 
 /* ---- 管理端：商城面板（X-Admin-Key 走统一 api()） ---- */
 let saTab='orders', saOrders=[], saCustomers=[];
@@ -3796,9 +3812,21 @@ async function loadSaSettings(){
         ' · Secret '+(d.paypal_secret?'已配置':'未配置')+' · 环境 '+(d.paypal_env||'sandbox')+
         ' · 通知邮箱 '+(d.shop_notify_email?'已配置':'未配置');
       $('#saPpEnv').value=d.paypal_env||'sandbox';
+      // P0-5：GA4 / GSC（非敏感，直接回填）
+      if($('#saGa4')) $('#saGa4').value=d.ga4_id||'';
+      if($('#saGsc')) $('#saGsc').value=d.gsc_verify||'';
     }
   }catch(e){}
 }
+$('#saAnalyticsSave').onclick=async()=>{
+  const btn=$('#saAnalyticsSave'); btn.disabled=true;
+  const gid=$('#saGa4').value.trim(), gsc=$('#saGsc').value.trim();
+  if(gid && !/^G-[A-Z0-9-]{4,44}$/.test(gid)){ saStatus('GA4 ID 格式应为 G-XXXXXXXXXX','err'); btn.disabled=false; return; }
+  const r=await api('/shop-admin/settings',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({ga4_id:gid,gsc_verify:gsc})});
+  btn.disabled=false;
+  saStatus(r.ok?'Analytics 设置已保存（线上页面 1 分钟内生效）':'保存失败',r.ok?'ok':'err');
+};
 $('#saWireSave').onclick=async()=>{
   const btn=$('#saWireSave'); btn.disabled=true;
   const r=await api('/shop-admin/wire-config',{method:'POST',headers:{'Content-Type':'application/json'},
