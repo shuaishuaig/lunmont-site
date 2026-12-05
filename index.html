@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<!-- build-tag: 2026-12-06 ga4-events analytics-settings stats-dashboard -->
+<!-- build-tag: 2026-12-06 waveA dash-cockpit editable-widgets -->
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Hair Clips & Hair Accessories Manufacturer | LUNMONT</title>
 <meta name="description" content="LUNMONT is a Yiwu hair clip and hair accessories manufacturer offering acetate clips, claw clips and custom wholesale orders with low MOQ. Request a quote today.">
@@ -668,6 +668,7 @@ body.has-snaps .hero .cap h1{font-size:clamp(28px,3vw,40px);line-height:1.32}
   <button type="button" class="ghost" id="layoutToggle">区块布局</button>
   <button type="button" class="ghost" id="inqToggle">询盘</button>
   <button type="button" class="ghost" id="shopAdminToggle">商城</button>
+  <button type="button" class="ghost" id="dashToggle">🎛 驾驶舱</button>
   <span class="draft-badge" id="draftBadge" hidden>● 有草稿未发布</span>
   <span class="st" id="contentStatus"></span>
 </div>
@@ -804,6 +805,56 @@ body.has-snaps .hero .cap h1{font-size:clamp(28px,3vw,40px);line-height:1.32}
     </div>
   </div>
   <div class="ai-status" id="saStatus"></div>
+</div>
+
+<!-- ===== 管理驾驶舱（2026-12-06 波A）：可拖拽编排的看板后台，布局/目标存 D1 ===== -->
+<style>
+#dashCockpit{position:fixed;inset:0;z-index:120;background:var(--bg,#f7f4ee);color:var(--tx,#0f0e0c);overflow:auto;display:none}
+#dashCockpit.on{display:block}
+.dash-head{position:sticky;top:0;z-index:5;background:var(--panel,#fffdf9);border-bottom:1px solid var(--border,#e2d9c8);padding:12px 22px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.dash-head b{font-size:16px;letter-spacing:.05em}
+.dash-head .sp{flex:1}
+.dash-grid{display:grid;grid-template-columns:repeat(12,1fr);gap:12px;padding:16px 22px 60px;max-width:1380px;margin:0 auto}
+.dash-w{grid-column:span var(--dw,6);background:var(--panel,#fffdf9);border:1px solid var(--border,#e2d9c8);border-radius:12px;padding:12px 14px;min-width:0}
+.dash-w.dragging{opacity:.4}
+.dash-w.droptarget{border-color:#d9a441;box-shadow:0 0 0 2px rgba(217,164,65,.35)}
+.dash-w .dh{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;margin-bottom:8px}
+.dash-w .dh .grip{cursor:grab;color:var(--muted,#8a7a60);user-select:none}
+.dash-w .dh .sp{flex:1}
+.dash-w .dh button{font-size:11px;padding:2px 7px;border:1px solid var(--border,#e2d9c8);border-radius:6px;background:transparent;color:var(--muted,#8a7a60);cursor:pointer}
+.dash-w .dh button:hover{border-color:#d9a441;color:#d9a441}
+.dash-kpi{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.dash-kpi>div{border:1px solid var(--border,#e2d9c8);border-radius:8px;padding:9px 11px}
+.dash-kpi .k{font-size:10.5px;color:var(--muted,#8a7a60);letter-spacing:.05em;text-transform:uppercase}
+.dash-kpi .v{font-size:20px;font-weight:700;margin-top:2px}
+.dash-kpi .bar{height:5px;border-radius:3px;background:rgba(0,0,0,.07);margin-top:6px;overflow:hidden}
+.dash-kpi .bar i{display:block;height:100%;background:#d9a441;border-radius:3px}
+.dash-kpi .goal{font-size:10.5px;color:var(--muted,#8a7a60);cursor:pointer;text-decoration:underline dotted}
+.dash-kpi .goal:hover{color:#d9a441}
+.dash-line{display:flex;justify-content:space-between;font-size:12px;padding:4px 0;border-bottom:1px dashed var(--border,#e2d9c8)}
+.dash-line:last-child{border-bottom:none}
+.dash-line .act{cursor:pointer;color:#1f5e8a}
+.dash-line .act:hover{text-decoration:underline}
+.dash-empty{font-size:12px;color:var(--muted,#8a7a60);padding:8px 0}
+.dash-btns{display:flex;gap:8px;flex-wrap:wrap}
+.dash-btns button{font-size:12px;padding:6px 12px;border:1px solid var(--border,#e2d9c8);border-radius:8px;background:transparent;color:var(--tx,#0f0e0c);cursor:pointer}
+.dash-btns button:hover{border-color:#d9a441}
+@media(max-width:900px){.dash-grid{grid-template-columns:repeat(4,1fr)}.dash-w{grid-column:span 4!important}.dash-kpi{grid-template-columns:repeat(2,1fr)}}
+</style>
+<div id="dashCockpit">
+  <div class="dash-head">
+    <b>🎛 管理驾驶舱</b>
+    <select id="dashDays" style="width:auto;padding:3px 8px;font-size:12px">
+      <option value="30">30 天</option><option value="90" selected>90 天</option><option value="180">180 天</option><option value="365">12 个月</option>
+    </select>
+    <span id="dashSaved" style="font-size:11px;color:var(--muted,#8a7a60)"></span>
+    <span class="sp"></span>
+    <button type="button" id="dashAdd" style="font-size:12px;padding:5px 12px;border:1px solid var(--border,#e2d9c8);border-radius:8px;background:transparent;cursor:pointer">＋ 部件</button>
+    <button type="button" id="dashReset" style="font-size:12px;padding:5px 12px;border:1px solid var(--border,#e2d9c8);border-radius:8px;background:transparent;cursor:pointer">默认布局</button>
+    <button type="button" id="dashReload" style="font-size:12px;padding:5px 12px;border:1px solid var(--border,#e2d9c8);border-radius:8px;background:transparent;cursor:pointer">↻ 刷新</button>
+    <button type="button" id="dashClose" style="font-size:12px;padding:5px 12px;border:1px solid var(--border,#e2d9c8);border-radius:8px;background:transparent;cursor:pointer">✕ 关闭</button>
+  </div>
+  <div class="dash-grid" id="dashGrid"></div>
 </div>
 <div class="markpanel sans" id="stylePanel" hidden>
   <div class="mp-head"><b>文字样式 · 艺术字</b><span><button type="button" id="spClose">关闭</button></span></div>
@@ -3827,6 +3878,194 @@ $('#saAnalyticsSave').onclick=async()=>{
   btn.disabled=false;
   saStatus(r.ok?'Analytics 设置已保存（线上页面 1 分钟内生效）':'保存失败',r.ok?'ok':'err');
 };
+
+/* ================= 管理驾驶舱（2026-12-06 波A） =================
+   部件注册制：每个部件 {id, title, load(), render(body,data)}；
+   布局（顺序/宽度/隐藏）+ KPI 目标值存 D1 settings.admin_dash，双端一致。 */
+const DASH_DEFAULT=[['kpi',12],['todo',6],['trend',6],['topsku',6],['country',4],['inquiry',4],['seo',4],['quick',12],['ga4',6]]
+  .map(([id,w])=>({id:id,w:w,hidden:false}));
+const WIDGETS={
+  kpi:{title:'核心指标 KPI',async load(){const d=(($('#dashDays')||{}).value)||'90';const r=await api('/shop-admin/stats?days='+d);return r.ok?r.json():null;},
+    render(b,d){ if(!d){b.innerHTML='<div class="dash-empty">读取失败（密钥/网络）</div>';return;}
+      const k=d.kpi||{},g=dashState.goals||{};
+      const cell=(key,label,val,goal,pref)=>{
+        const gp=pref+esc(val);
+        const goalHtml=goal!==undefined?('<div class="bar"><i style="width:'+Math.min(100,goal>0?Math.round(parseFloat(val)/goal*100):0)+'%"></i></div>'+
+          '<span class="goal" data-goal="'+key+'">目标 '+(goal?pref+Number(goal).toLocaleString():'点击设目标')+'</span>'):'';
+        return '<div><div class="k">'+label+'</div><div class="v">'+gp+'</div>'+goalHtml+'</div>';
+      };
+      b.innerHTML='<div class="dash-kpi">'+
+        cell('revenue','Paid Revenue',k.paid_revenue||'0',g.revenue,'$')+
+        cell('orders','Orders',k.orders||0,g.orders,'')+
+        cell('inquiry','Inquiries (new)',(d.kpi.inquiries||0),g.inquiry,'')+
+        '<div><div class="k">AOV / Pending</div><div class="v">$'+esc(k.aov||'0.00')+'</div><div class="goal">待处理订单 '+esc(k.pending||0)+'</div></div>'+
+        '<div><div class="k">Paid / Lost</div><div class="v">'+esc(k.paid_orders||0)+' / '+esc(k.lost||0)+'</div></div>'+
+        '<div><div class="k">New Customers</div><div class="v">'+esc(k.new_customers||0)+'</div></div>'+
+        '<div><div class="k">Avg daily $ (paid)</div><div class="v">$'+(function(){const dl=d.daily||[];if(!dl.length)return '0.00';const s=dl.reduce((a,x)=>a+(Number(x.paid)||0),0);return (s/dl.length).toFixed(2);})()+'</div></div>'+
+        '<div><div class="k">Period</div><div class="v">'+esc(d.days)+'d</div></div></div>';
+      b.querySelectorAll('[data-goal]').forEach(el=>{el.onclick=async()=>{
+        const key=el.dataset.goal;const cur=(dashState.goals||{})[key]||'';
+        const v=window.prompt('设置本周期目标值（'+key+'，留 0 清除）：',cur);
+        if(v===null)return;const n=Math.max(0,Number(v)||0);
+        dashState.goals=dashState.goals||{};dashState.goals[key]=n;await dashSave();dashLoadData();
+      };});
+    }},
+  todo:{title:'🧾 待办工单',async load(){const r=await api('/shop-admin/todo');return r.ok?r.json():null;},
+    render(b,d){ if(!d){b.innerHTML='<div class="dash-empty">读取失败</div>';return;}
+      const o=d.orders||{},i=d.inquiries||{},p=d.products||{};
+      const L=(n,label,fn)=>'<div class="dash-line"><span>'+label+'</span><span class="act" '+(fn?'data-act="'+fn+'"':'')+'><b'+(n?' style="color:#c0392b"':'')+'>'+n+'</b></span></div>';
+      b.innerHTML=L(o.pending_payment+o.awaiting_confirmation,'待付款/待确认订单 → 商城面板','shop')+
+        L(o.paid+o.processing,'已收款待处理 → 商城面板','shop')+
+        L(i.new,'未回复询盘 → 询盘面板','inq')+
+        L(p.unpriced,'未定价产品 → 产品管理','prod')+
+        L(p.seoMissing,'缺英文 SEO → 工作台 AI 批量','none');
+      b.querySelectorAll('[data-act]').forEach(el=>{el.onclick=()=>{
+        $('#dashCockpit').classList.remove('on');
+        const a=el.dataset.act;
+        if(a==='shop'){$('#shopAdminToggle').click();}
+        else if(a==='inq'){$('#inqToggle')&&$('#inqToggle').click();}
+        else if(a==='prod'){const t=$('#layoutToggle');t&&t.click();}
+      };});
+    }},
+  trend:{title:'📈 收入 & 订单趋势',async load(){const d=(($('#dashDays')||{}).value)||'90';const r=await api('/shop-admin/stats?days='+d);return r.ok?r.json():null;},
+    render(b,d){ const daily=(d&&d.daily)||[];
+      if(!daily.length){b.innerHTML='<div class="dash-empty">本周期无订单。</div>';return;}
+      const W=560,H=130,P=6;
+      const maxC=Math.max.apply(null,daily.map(x=>Number(x.paid)||0).concat([0.01]));
+      const maxO=Math.max.apply(null,daily.map(x=>x.orders||0).concat([1]));
+      const bw=Math.max(2,(W-P*2)/daily.length-2);let bars='',pts=[];
+      daily.forEach((x,i2)=>{const bh=(Number(x.paid)||0)/maxC*(H-22);const x0=P+i2*((W-P*2)/daily.length);
+        bars+='<rect x="'+x0.toFixed(1)+'" y="'+(H-10-bh).toFixed(1)+'" width="'+bw.toFixed(1)+'" height="'+bh.toFixed(1)+'" rx="1" fill="currentColor" opacity=".25"><title>'+esc(x2d(x.d))+': $'+esc(x.paid)+' / '+x.orders+' 单</title></rect>';
+        pts.push((x0+bw/2).toFixed(1)+','+(H-10-((x.orders||0)/maxO)*(H-22)).toFixed(1));});
+      b.innerHTML='<svg viewBox="0 0 '+W+' '+H+'" style="width:100%;height:auto;color:#1f5e8a;display:block">'+bars+
+        '<polyline points="'+pts.join(' ')+'" fill="none" stroke="#c0392b" stroke-width="1.6" opacity=".8"/></svg>'+
+        '<div class="dash-empty">'+esc(daily[0].d)+' → '+esc(daily[daily.length-1].d)+' · 柱=收入($) 线=单量</div>';
+    }},
+  topsku:{title:'🏆 Top 产品（已付订单）',async load(){const d=(($('#dashDays')||{}).value)||'90';const r=await api('/shop-admin/stats?days='+d);return r.ok?r.json():null;},
+    render(b,d){ const t=(d&&d.top_sku)||[];
+      b.innerHTML=t.length?t.map(s=>'<div class="dash-line"><span title="'+esc(s.sku)+'">'+esc(String(s.name).slice(0,42))+'</span><span>×'+s.qty+' · $'+esc(s.revenue)+'</span></div>').join(''):'<div class="dash-empty">暂无已付订单行。</div>';
+    }},
+  country:{title:'🌍 国家 / 收款',async load(){const d=(($('#dashDays')||{}).value)||'90';const r=await api('/shop-admin/stats?days='+d);return r.ok?r.json():null;},
+    render(b,d){ if(!d){b.innerHTML='<div class="dash-empty">—</div>';return;}
+      const bc=d.by_country||[],bp=d.by_pay||[];const tot=bc.reduce((a,x)=>a+(Number(x.revenue)||0),0)||1;
+      b.innerHTML=(bc.length?bc.slice(0,6).map(c=>'<div class="dash-line"><span>'+esc(c.country)+'（'+c.orders+' 单）</span><span>$'+esc(c.revenue)+' · '+Math.round(Number(c.revenue)/tot*100)+'%</span></div>').join(''):'<div class="dash-empty">本周期无订单。</div>')+
+        '<div class="dash-empty">收款：'+(bp.map(x=>esc(x.method)+'×'+x.n).join(' · ')||'—')+'</div>';
+    }},
+  inquiry:{title:'📮 询盘管道',async load(){const r=await api('/shop-admin/todo');return r.ok?r.json():null;},
+    render(b,d){ const i=(d&&d.inquiries)||{};
+      b.innerHTML='<div class="dash-line"><span>🆕 新询盘</span><b>'+(i.new||0)+'</b></div>'+
+        '<div class="dash-line"><span>✅ 已回复</span><b>'+(i.replied||0)+'</b></div>'+
+        '<div class="dash-line"><span>📦 已归档</span><b>'+(i.archived||0)+'</b></div>'+
+        '<div class="dash-line"><span class="act" data-act="inq">打开询盘面板 →</span></div>';
+      const a=b.querySelector('[data-act=inq]');if(a)a.onclick=()=>{$('#dashCockpit').classList.remove('on');$('#inqToggle')&&$('#inqToggle').click();};
+    }},
+  seo:{title:'🔍 SEO / 内容健康度',async load(){const r=await api('/shop-admin/todo');if(!r.ok)return null;const t=await r.json();
+      let seon=0;try{const s=await api('/seo/products');if(s.ok){const d2=await s.json();seon=(d2.items||[]).length;}}catch(e){}
+      return {todo:t,seon:seon};},
+    render(b,d){ if(!d){b.innerHTML='<div class="dash-empty">读取失败</div>';return;}
+      const p=(d.todo||{}).products||{};
+      b.innerHTML='<div class="dash-line"><span>产品总数</span><b>'+p.total+'</b></div>'+
+        '<div class="dash-line"><span>英文 SEO 覆盖</span><b>'+d.seon+' / '+p.total+'</b></div>'+
+        '<div class="dash-line"><span>缺 SEO 行</span><b'+(p.seoMissing?' style="color:#b9770e"':'')+'>'+p.seoMissing+'</b></div>'+
+        '<div class="dash-empty">批量生成：工作站 → 独立站 → SEO 管理 → 🤖 AI 批量英文文案</div>';
+    }},
+  quick:{title:'⚡ 快捷操作',load:async()=>({}),
+    render(b){ const go=(sel)=>{const el=$(sel);el&&el.click();$('#dashCockpit').classList.remove('on');};
+      b.innerHTML='<div class="dash-btns">'+
+        '<button type="button" data-q="shop">🛒 商城面板</button>'+
+        '<button type="button" data-q="inq">📮 询盘面板</button>'+
+        '<button type="button" data-q="ver">🕑 版本历史</button>'+
+        '<button type="button" data-q="draft">📝 草稿箱</button>'+
+        '<button type="button" data-q="layout">🧩 区块布局</button>'+
+        '<button type="button" data-q="style">🎨 文字样式</button></div>';
+      const M={shop:'#shopAdminToggle',inq:'#inqToggle',ver:'#verToggle',draft:'#draftToggle',layout:'#layoutToggle',style:'#styleToggle'};
+      b.querySelectorAll('[data-q]').forEach(el=>{el.onclick=()=>go(M[el.dataset.q]);});
+    }},
+  ga4:{title:'📊 Google Analytics',load:async()=>{const r=await api('/shop-admin/todo');if(!r.ok)return null;const t=await r.json();return t.analytics||{};},
+    render(b,d){ if(!d){b.innerHTML='<div class="dash-empty">读取失败</div>';return;}
+      b.innerHTML=d.ga4?'<div class="dash-line"><span>GA4 埋点</span><b style="color:#1e7a44">已启用 ✓</b></div><div class="dash-empty">深度报表请直接看 analytics.google.com（本部件后续接 GA4 Data API，需建 SA Token）</div>'
+        :'<div class="dash-line"><span>GA4 埋点</span><b style="color:#b9770e">未配置</b></div><div class="dash-line"><span class="act" data-act="set">去商城面板 → 收款设置 → Analytics 填入 G-… →</span></div>';
+      const a=b.querySelector('[data-act=set]');if(a)a.onclick=()=>{$('#dashCockpit').classList.remove('on');$('#shopAdminToggle').click();setTimeout(()=>{const t=$('#saTabSettings');t&&t.click();},300);};
+    }}
+};
+function x2d(s){return String(s||'').slice(5);}
+let dashState={layout:null,goals:{}},dashData={},dashOpen=false;
+function dashLayout(){ return (dashState.layout&&dashState.layout.length)?dashState.layout:DASH_DEFAULT.map(x=>Object.assign({},x)); }
+async function dashOpenToggle(){
+  dashOpen=!dashOpen;
+  $('#dashCockpit').classList.toggle('on',dashOpen);
+  if(dashOpen){ if(!dashState.layout) await dashLoadCfg(); dashRenderFrame(); dashLoadData(); }
+}
+$('#dashToggle').onclick=dashOpenToggle;
+$('#dashClose').onclick=()=>{dashOpen=false;$('#dashCockpit').classList.remove('on');};
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&dashOpen){dashOpen=false;$('#dashCockpit').classList.remove('on');}});
+$('#dashReload').onclick=()=>dashLoadData();
+$('#dashDays').onchange=()=>dashLoadData();
+$('#dashReset').onclick=async()=>{ if(!window.confirm('恢复默认布局？（目标值保留）'))return; dashState.layout=DASH_DEFAULT.map(x=>Object.assign({},x)); await dashSave(); dashRenderFrame(); dashLoadData(); };
+$('#dashAdd').onclick=()=>{
+  const lay=dashLayout();const hidden=lay.filter(x=>x.hidden);
+  const all=Object.keys(WIDGETS);const missing=all.filter(id=>!lay.some(x=>x.id===id));
+  let msg='隐藏中的部件：'+(hidden.map(x=>WIDGETS[x.id]?x.id:x.id).join(', ')||'无');
+  if(missing.length)msg+='\n未添加过的部件：'+missing.join(', ');
+  const id=(window.prompt(msg+'\n\n输入要显示的部件 id：','')||'').trim();
+  if(!id)return;
+  if(!WIDGETS[id]){alert('没有这个部件：'+id);return;}
+  const ex=lay.find(x=>x.id===id);
+  if(ex)ex.hidden=false;else lay.push({id:id,w:6,hidden:false});
+  dashState.layout=lay;dashSave();dashRenderFrame();dashLoadData();
+};
+async function dashLoadCfg(){
+  try{const r=await api('/shop-admin/dash');if(r.ok){const d=await r.json();const dd=d.dash||{};
+    dashState.layout=Array.isArray(dd.layout)&&dd.layout.length?dd.layout:null;dashState.goals=dd.goals||{};return;}}catch(e){}
+  dashState.layout=null;dashState.goals={};
+}
+let dashSaveTimer=null;
+function dashSave(){
+  clearTimeout(dashSaveTimer);
+  dashSaveTimer=setTimeout(async()=>{
+    const payload={layout:dashLayout(),goals:dashState.goals||{}};
+    try{const r=await api('/shop-admin/dash',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+      $('#dashSaved').textContent=r.ok?'布局已保存 ✓':'保存失败';}catch(e){$('#dashSaved').textContent='保存失败';}
+    setTimeout(()=>{$('#dashSaved').textContent='';},2500);
+  },400);
+}
+function dashRenderFrame(){
+  const grid=$('#dashGrid');grid.innerHTML='';
+  for(const cell of dashLayout()){
+    const wd=WIDGETS[cell.id];if(!wd||cell.hidden)continue;
+    const el=document.createElement('div');el.className='dash-w';el.dataset.id=cell.id;
+    el.style.setProperty('--dw',cell.w);el.draggable=false;
+    el.innerHTML='<div class="dh"><span class="grip" title="按住拖拽换位">⠿</span><span>'+wd.title+'</span><span class="sp"></span>'+
+      '<button type="button" data-a="w" title="切换宽度">'+cell.w+'</button><button type="button" data-a="h" title="隐藏">✕</button></div>'+
+      '<div class="dbody" style="min-height:40px"><div class="dash-empty">加载中…</div></div>';
+    el.querySelector('[data-a=w]').onclick=()=>{const i=[4,6,8,12].indexOf(cell.w);cell.w=[4,6,8,12][(i+1)%4];el.style.setProperty('--dw',cell.w);el.querySelector('[data-a=w]').textContent=cell.w;dashSave();};
+    el.querySelector('[data-a=h]').onclick=()=>{cell.hidden=true;dashSave();dashRenderFrame();};
+    /* 拖拽换位：grip 起拖，落在其它卡上交换顺序 */
+    el.querySelector('.grip').onpointerdown=(ev)=>{
+      ev.preventDefault();el.draggable=true;
+      const onUp=()=>{el.draggable=false;document.removeEventListener('pointerup',onUp);};
+      document.addEventListener('pointerup',onUp);
+    };
+    el.ondragstart=(ev)=>{ev.dataTransfer.setData('text/plain',cell.id);ev.dataTransfer.effectAllowed='move';el.classList.add('dragging');};
+    el.ondragend=()=>{el.classList.remove('dragging');document.querySelectorAll('.dash-w.droptarget').forEach(x=>x.classList.remove('droptarget'));};
+    el.ondragover=(ev)=>{ev.preventDefault();el.classList.add('droptarget');};
+    el.ondragleave=()=>el.classList.remove('droptarget');
+    el.ondrop=(ev)=>{ev.preventDefault();el.classList.remove('droptarget');
+      const from=ev.dataTransfer.getData('text/plain');if(!from||from===cell.id)return;
+      const lay=dashLayout();const a=lay.findIndex(x=>x.id===from),b2=lay.findIndex(x=>x.id===cell.id);
+      if(a<0||b2<0)return;const mv=lay.splice(a,1)[0];lay.splice(b2,0,mv);
+      dashState.layout=lay;dashSave();dashRenderFrame();dashLoadData();};
+    grid.appendChild(el);
+  }
+}
+async function dashLoadData(){
+  const cells=[...document.querySelectorAll('.dash-w')];
+  for(const el of cells){
+    const id=el.dataset.id,wd=WIDGETS[id],body=el.querySelector('.dbody');
+    try{ const d=await wd.load();dashData[id]=d;wd.render(body,d); }
+    catch(e){ body.innerHTML='<div class="dash-empty">部件加载失败</div>'; }
+  }
+}
 $('#saWireSave').onclick=async()=>{
   const btn=$('#saWireSave'); btn.disabled=true;
   const r=await api('/shop-admin/wire-config',{method:'POST',headers:{'Content-Type':'application/json'},
