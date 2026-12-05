@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<!-- build-tag: 2026-12-06 waveA dash-cockpit editable-widgets -->
+<!-- build-tag: 2026-12-06 waveB ship-btn timeline tpl-editor -->
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Hair Clips & Hair Accessories Manufacturer | LUNMONT</title>
 <meta name="description" content="LUNMONT is a Yiwu hair clip and hair accessories manufacturer offering acetate clips, claw clips and custom wholesale orders with low MOQ. Request a quote today.">
@@ -802,6 +802,16 @@ body.has-snaps .hero .cap h1{font-size:clamp(28px,3vw,40px);line-height:1.32}
       <input type="text" id="saGsc" maxlength="120" autocomplete="off" placeholder="在 SC「HTML 标记」验证方式里复制">
       <div class="shop-hint">用法：Search Console 添加资源 https://www.lunmont.com/ → 验证方式选「HTML 标记」→ 复制 content 值粘贴到这里保存 → 回 SC 点验证。GA4 建流（Web 渠道）后把 Measurement ID 填这里，全站自动加载并上报 view_item / add_to_cart / begin_checkout / place_order / purchase / generate_lead。</div>
       <button type="button" class="shop-btn" id="saAnalyticsSave" style="max-width:220px">保存 Analytics 设置</button>
+    </div>
+    <div class="sp-sec">邮件模板（波B · 留空=用内置模板）</div>
+    <div class="shop-form" style="max-width:640px">
+      <div class="shop-hint">可用变量：<code>{num}</code> 订单号 · <code>{name}</code> 客户名 · <code>{status}</code> 状态 · <code>{total}</code> 金额 · <code>{carrier}</code> 承运商 · <code>{tracking}</code> 单号 · <code>{tracklink}</code> 跟踪链接 · <code>{items_html}</code> 明细表格。正文换行会自动转成邮件换行。</div>
+      <label>新订单确认模板 / tpl_new</label><textarea id="saTplNew" rows="4" maxlength="2000" placeholder="Dear {name},&#10;Thank you for your order {num} (total {total}). We will confirm payment and arrange shipment.&#10;{items_html}&#10;Best regards, LUNMONT"></textarea>
+      <label>订单状态更新模板 / tpl_update</label><textarea id="saTplUpdate" rows="4" maxlength="2000"></textarea>
+      <label>发货通知模板 / tpl_ship</label><textarea id="saTplShip" rows="4" maxlength="2000" placeholder="Dear {name},&#10;Good news — order {num} has shipped!&#10;Carrier: {carrier}&#10;Tracking: {tracking}&#10;Track it here: {tracklink}&#10;Best regards, LUNMONT"></textarea>
+      <div style="display:flex;gap:8px"><button type="button" class="shop-btn" id="saTplSave" style="max-width:220px">保存邮件模板</button>
+      <button type="button" class="shop-btn" id="saTplPreview" style="max-width:220px;background:transparent">预览发货模板</button></div>
+      <div class="shop-status" id="saTplMsg"></div>
     </div>
   </div>
   <div class="ai-status" id="saStatus"></div>
@@ -3591,7 +3601,8 @@ $('#saRefresh').onclick=loadShopAdmin;
 $('#saExport').onclick=()=>{
   if(!saOrders.length){ saStatus('没有订单可导出','err'); return; }
   const q=s=>{ s=String(s==null?'':s); return /[",\n]/.test(s)? '"'+s.replace(/"/g,'""')+'"' : s; };
-  const head=['Order No.','Date','Status','Pay Method','Pay Ref','Customer Email','Customer Name','Company',
+  const head=['Order No.','Date','Status','Pay Method','Pay Ref','Carrier','Tracking No.','Shipped At',
+              'Customer Email','Customer Name','Company',
               'Ship Name','Ship Phone','Ship Country','Ship Address','Order Note','Receipt',
               'SKU','Product','Qty','Unit Price USD','Line Total USD','Order Total USD'];
   const lines=[head.join(',')];
@@ -3599,6 +3610,7 @@ $('#saExport').onclick=()=>{
     const items=(o.items&&o.items.length)?o.items:[null];
     for(const it of items){
       lines.push([o.num,(o.created_at||'').replace(' ','T'),o.status,o.pay_method||'',o.pay_ref||'',
+        o.ship_carrier||'',o.ship_tracking||'',o.shipped_at||'',
         (o.customer&&o.customer.email)||'',(o.customer&&o.customer.name)||'',(o.customer&&o.customer.company)||'',
         o.ship_name||'',o.ship_phone||'',o.ship_country||'',o.ship_address||'',o.note||'',o.receipt||'',
         it?(it.sku||String(it.id)):'',it?(it.name||''):'',it?(it.qty||0):'',
@@ -3741,6 +3753,39 @@ function renderSaOrders(){
       };
       act.appendChild(b);
     }
+    /* 波B-1：发货（paid/processing 状态显示） */
+    if(['paid','processing'].indexOf(o.status)>=0){
+      const bs=document.createElement('button'); bs.textContent='🚚 发货';
+      bs.onclick=async()=>{
+        const carrier=prompt('承运商 / Carrier（DHL、UPS、顺丰国际…，可留空）：','')||'';
+        if(carrier===null)return;
+        const tracking=prompt('物流单号 / Tracking No.（必填，邮件里给客户 17track 链接）：','')||'';
+        if(!tracking.trim()){ alert('未填单号，取消发货'); return; }
+        bs.disabled=true;
+        const r=await api('/shop-admin/orders/ship',{method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({num:o.num,carrier:carrier.trim(),tracking:tracking.trim()})});
+        if(r.ok) loadSaOrders(); else { const d=await r.json().catch(()=>({})); alert(d.error||'发货失败'); bs.disabled=false; }
+      };
+      act.appendChild(bs);
+    }
+    /* 波B-2：状态时间线（展开/收起） */
+    if(o.status!=='pending_payment'){
+      const bt=document.createElement('button'); bt.textContent='🕑 时间线';
+      let tlEl=null;
+      bt.onclick=async()=>{
+        if(tlEl){ tlEl.remove(); tlEl=null; return; }
+        const r=await api('/shop-admin/order-events?num='+encodeURIComponent(o.num));
+        const d=await r.json().catch(()=>({}));
+        const evs=d.events||[];
+        tlEl=document.createElement('div');
+        tlEl.style.cssText='grid-column:1/-1;font-size:11px;color:var(--muted);padding:4px 0 2px;border-top:1px dashed var(--line)';
+        tlEl.innerHTML=evs.length?evs.map(e=>'⏱ '+esc((e.created_at||'').slice(0,16))+' · '+esc(e.actor||'admin')+'：'+esc(e.from_status||'∅')+' → <b>'+esc(e.to_status)+'</b>'+(e.note?('（'+esc(e.note)+'）'):'')).join('<br>'):'（无记录：该单早于时间线功能上线）';
+        div.appendChild(tlEl);
+      };
+      act.appendChild(bt);
+    }
+    if(o.ship_tracking){ const s2=document.createElement('small'); s2.style.cssText='display:block;color:#1e7a44;font-size:11px';
+      s2.textContent='已发货 '+(o.ship_carrier?o.ship_carrier+' ':'')+o.ship_tracking; div.querySelector('span:nth-child(2)').appendChild(s2); }
     if(o.receipt){ const s=document.createElement('small'); s.style.cssText='display:block;color:#8367b5;font-size:11px';
       s.textContent='回执：'+o.receipt; div.querySelector('span:nth-child(2)').appendChild(s); }
     box.appendChild(div);
@@ -3866,9 +3911,36 @@ async function loadSaSettings(){
       // P0-5：GA4 / GSC（非敏感，直接回填）
       if($('#saGa4')) $('#saGa4').value=d.ga4_id||'';
       if($('#saGsc')) $('#saGsc').value=d.gsc_verify||'';
+      // 波B-3：邮件模板回填
+      if($('#saTplNew')) $('#saTplNew').value=d.tpl_new||'';
+      if($('#saTplUpdate')) $('#saTplUpdate').value=d.tpl_update||'';
+      if($('#saTplShip')) $('#saTplShip').value=d.tpl_ship||'';
     }
   }catch(e){}
 }
+/* 波B-3：邮件模板保存 + 本地预览（前端套变量渲染，让用户先看到效果） */
+$('#saTplSave').onclick=async()=>{
+  const btn=$('#saTplSave'); btn.disabled=true;
+  const r=await api('/shop-admin/settings',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({tpl_new:$('#saTplNew').value,tpl_update:$('#saTplUpdate').value,tpl_ship:$('#saTplShip').value})});
+  btn.disabled=false;
+  const m=$('#saTplMsg'); m.textContent=r.ok?'邮件模板已保存（下次发信生效）':'保存失败'; m.style.color=r.ok?'#1a7f37':'#c0392b';
+};
+$('#saTplPreview').onclick=()=>{
+  const m=$('#saTplMsg');
+  const tpl=$('#saTplShip').value.trim();
+  if(!tpl){ m.textContent='发货模板为空 = 使用内置模板，无需预览'; m.style.color=''; return; }
+  const vars={num:'LM20261206DEMO',name:'Anna',status:'shipped',total:'$128.00',carrier:'DHL',tracking:'1234567890',
+    tracklink:'https://t.17track.net/zh-cn/#nums=1234567890',
+    items_html:'<table border="1" cellpadding="4" style="border-collapse:collapse;font-size:12px"><tr><td>SKU</td><td>Product</td><td>Qty</td><td>Unit</td></tr><tr><td>P261004193749</td><td>Claw Clip</td><td>10</td><td>$3.20</td></tr></table>'};
+  const esc2=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  // 与 worker 同口径：未知变量原样保留、换行转 <br>
+  let html=tpl.replace(/\{(\w+)\}/g,(m0,k)=>(k in vars)?esc2(String(vars[k])):m0).replace(/\r?\n/g,'<br>');
+  m.textContent=''; m.style.color='';
+  let pv=$('#tplPreviewBox');
+  if(!pv){ pv=document.createElement('div'); pv.id='tplPreviewBox'; pv.style.cssText='border:1px solid var(--line);border-radius:8px;padding:10px;margin-top:8px;font-size:12px'; $('#saTplSave').parentNode.parentNode.appendChild(pv); }
+  pv.innerHTML='<b>预览（发货模板）</b><div style="margin-top:6px">'+html+'</div>';
+};
 $('#saAnalyticsSave').onclick=async()=>{
   const btn=$('#saAnalyticsSave'); btn.disabled=true;
   const gid=$('#saGa4').value.trim(), gsc=$('#saGsc').value.trim();
