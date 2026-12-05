@@ -5,7 +5,7 @@
 // 关键：门禁在服务端 —— 所有写接口不论走哪个前端都先过 checkAdmin，
 // 前端登录只决定「能不能拿到输入框」，绝不承担鉴权职责。
 
-// build-tag: 2026-12-06 waveC rfm customer-prices cust-detail tags
+// build-tag: 2026-12-06 waveD product-ops gallery pdp-availability
 const MAX_IMAGE = 700000; // dataURL char cap, keeps request body < 1MiB
 const MAX_CONTENT_VALUE = 4000;
 
@@ -989,6 +989,44 @@ const ORDER_STATUSES = ['pending_payment', 'awaiting_confirmation', 'paid',
 const CUST_COOKIE = 'lm_cust';
 const SESSION_DAYS = 30;
 let shopReady = false;
+// 波D-1：商品运营旁表（products 表铁律不加列）。stock: -1=不管库存, 0=售罄, >0=件数。
+// hide_at/show_at: 'YYYY-MM-DD HH:MM'（UTC，同 datetime('now') 口径），惰性定时上下架：
+// 请求时比较 now，不需要任何后台任务。
+const PRODUCT_OPS_SCHEMA = `CREATE TABLE IF NOT EXISTS product_ops (
+  sku TEXT PRIMARY KEY,
+  moq INTEGER NOT NULL DEFAULT 0,
+  stock INTEGER NOT NULL DEFAULT -1,
+  hide_at TEXT DEFAULT '',
+  show_at TEXT DEFAULT '',
+  updated_at TEXT DEFAULT (datetime('now'))
+)`;
+// 波D-3：多图画廊（PDP 用）。sku+url 联合主键防重复插同一张图。
+const PRODUCT_GALLERY_SCHEMA = `CREATE TABLE IF NOT EXISTS product_gallery (
+  sku TEXT NOT NULL,
+  url TEXT NOT NULL,
+  sort INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT DEFAULT (datetime('now')),
+  PRIMARY KEY (sku, url)
+)`;
+
+async function productOpsMap(env) {
+  // {sku: {moq, stock, hide_at, show_at}}；表没建好时静默空表 = 全部不限
+  try {
+    const r = await env.DB.prepare('SELECT sku, moq, stock, hide_at, show_at FROM product_ops').all();
+    const m = {};
+    for (const o of (r.results || [])) m[String(o.sku || '').toLowerCase()] = o;
+    return m;
+  } catch (e) { return {}; }
+}
+// 惰性定时上下架判定：ops 缺省=可见。show_at 未到 → 隐藏；hide_at 已过 → 隐藏。
+function opsHidden(ops, nowIso) {
+  if (!ops) return false;
+  const show = String(ops.show_at || ''), hide = String(ops.hide_at || '');
+  if (show && nowIso < show) return true;
+  if (hide && nowIso >= hide) return true;
+  return false;
+}
+
 async function ensureShop(env) {
   if (shopReady) return;
   await env.DB.batch([
@@ -996,7 +1034,9 @@ async function ensureShop(env) {
     env.DB.prepare(SESSIONS_SCHEMA),
     env.DB.prepare(ORDERS_SCHEMA),
     env.DB.prepare(ORDER_EVENTS_SCHEMA),
-    env.DB.prepare(CUSTOMER_PRICES_SCHEMA)
+    env.DB.prepare(CUSTOMER_PRICES_SCHEMA),
+    env.DB.prepare(PRODUCT_OPS_SCHEMA),
+    env.DB.prepare(PRODUCT_GALLERY_SCHEMA)
   ]);
   // 老库补列：逐条跑，已存在会抛错，吞掉即可（列已在 = 目标状态已达成）。
   // 不能塞进上面的 batch：batch 是原子的，一条 ALTER 失败会连带 CREATE 一起回滚。
@@ -1217,11 +1257,26 @@ async function createOrder(env, customerId, body, tier) {
   const byId = new Map((found.results || []).map(p => [p.id, p]));
   // 波C-2：一客一价（服务端权威，按 sku 命中即覆盖零售/批发档）
   const cpMap = await customerPriceMap(env, customerId);
+  // 波D-1：运营约束服务端权威（MOQ / 库存 / 定时下架窗口），前端提示只是体验层
+  let opsMap = {};
+  try { await ensureShop(env); opsMap = await productOpsMap(env); } catch (e) { opsMap = {}; }
+  const nowIso = new Date().toISOString().replace('T', ' ').slice(0, 19);
   let subtotal = 0;
   const snapshot = [];
   for (const w of want) {
     const p = byId.get(w.id);
     if (!p) return { error: 'product not found: ' + w.id, status: 404 };
+    const o = p.sku ? opsMap[String(p.sku).toLowerCase()] : null;
+    if (o) {
+      if (opsHidden(o, nowIso)) return { error: 'product unavailable: ' + (p.sku || p.id), status: 409 };
+      const moq = Number(o.moq || 0);
+      if (moq > 0 && w.qty < moq)
+        return { error: 'min order qty for ' + (p.sku || p.id) + ' is ' + moq, status: 400, moq };
+      const st = Number(o.stock);
+      if (st === 0) return { error: 'sold out: ' + (p.sku || p.id), status: 409 };
+      if (st > 0 && w.qty > st)
+        return { error: 'only ' + st + ' left for ' + (p.sku || p.id), status: 400, left: st };
+    }
     const whole = Number(p.price_wholesale || 0);
     let unit = (useWholesale && whole > 0) ? whole : Number(p.price || 0);
     const cp = p.sku ? cpMap[String(p.sku)] : 0;
@@ -1644,6 +1699,9 @@ function seoPageHead(title, desc, canonical, extraSchema, opts) {
     '.card img{width:100%;aspect-ratio:1;object-fit:cover;background:#f4efe7}' +
     '.card h3{font-size:14px;margin:10px 0 0;line-height:1.4}' +
     '.faq{border-bottom:1px solid #e7e1d8;padding:14px 0}.faq h3{font-size:16px;margin:0 0 6px}.faq p{margin:0;color:#3d3a35}' +
+    '.gal{display:flex;gap:10px;flex-wrap:wrap;margin:-16px 0 8px}' +
+    '.gth{border:2px solid #e7e1d8;background:#f4efe7;padding:0;width:76px;height:76px;cursor:pointer}' +
+    '.gth:hover,.gth.on{border-color:#9a7b4f}.gth img{width:100%;height:100%;object-fit:cover}' +
     'footer{border-top:1px solid #e7e1d8;padding:28px 6vw;font-size:13px;color:#7d7770;text-align:center}' +
     '</style></head>\n<body>' +
     '<nav><a class="logo" href="/">LUNMONT</a><a href="/">Home</a><a href="/#products">Products</a><a href="/#contact">Contact</a></nav>\n<main>';
@@ -1680,6 +1738,24 @@ async function renderProductPage(env, slug) {
     ).bind(seo.sku).first();
   }
   if (!p) return null;
+  // 波D-1：运营约束进入 SSR —— 定时下架的产品 PDP 直接 404（访客与搜索引擎一致，
+  // 避免隐藏产品还留在 sitemap/收录里）；MOQ 写进规格表让页面内容真实。
+  let ops = null;
+  try {
+    ops = await env.DB.prepare(
+      'SELECT moq, stock, hide_at, show_at FROM product_ops WHERE sku=?'
+    ).bind(String(p.sku || '').toLowerCase()).first();
+  } catch (e) { ops = null; }
+  const nowIsoP = new Date().toISOString().replace('T', ' ').slice(0, 19);
+  if (opsHidden(ops, nowIsoP)) return null;
+  // 波D-3：画廊图（最多 8 张进页面）
+  let galleryImgs = [];
+  try {
+    const g = await env.DB.prepare(
+      'SELECT url FROM product_gallery WHERE sku=? ORDER BY sort, created_at LIMIT 8'
+    ).bind(String(p.sku || '').toLowerCase()).all();
+    galleryImgs = (g.results || []).map(x => absImage(x.url)).filter(Boolean);
+  } catch (e) { galleryImgs = []; }
   const title = seoTitle(p, seo);
   const desc = seoDesc(p, seo);
   const canonical = SEO_ORIGIN + '/p/' + encodeURIComponent(productSlug(p, seo)) + '/';
@@ -1688,6 +1764,9 @@ async function renderProductPage(env, slug) {
   const img = absImage(p.image);
   const specs = [];
   if (p.sku) specs.push(['SKU', escHtml(p.sku)]);
+  if (ops && Number(ops.moq) > 0) specs.push(['MOQ', escHtml(String(Number(ops.moq))) + ' pcs']);
+  if (ops && Number(ops.stock) >= 0) specs.push(['Availability', Number(ops.stock) === 0
+    ? 'Currently out of stock — inquire for restock' : String(Number(ops.stock)) + ' pcs in stock']);
   if (p.material) specs.push(['Material', escHtml(p.material)]);
   if (p.size_type) specs.push(['Size', escHtml(p.size_type)]);
   if (p.styles) specs.push(['Style', escHtml(String(p.styles).replace(/,/g, ', '))]);
@@ -1710,10 +1789,12 @@ async function renderProductPage(env, slug) {
   ];
   const faqHtml = '<h2>FAQ</h2>' + faqs.map(f =>
     '<div class="faq"><h3>' + escHtml(f[0]) + '</h3><p>' + escHtml(f[1]) + '</p></div>').join('');
+  // Product.image 数组 = 主图 + 画廊（Google 富结果吃多图画廊）
+  const allImgs = [img, ...galleryImgs].filter(Boolean).slice(0, 9);
   const schema = {
     '@context': 'https://schema.org', '@graph': [
       { '@type': 'Product', '@id': canonical + '#product', name: nameEn,
-        image: img ? [img] : undefined,
+        image: allImgs.length ? allImgs : undefined,
         description: desc, sku: p.sku || undefined,
         brand: { '@type': 'Brand', name: 'LUNMONT' },
         manufacturer: { '@type': 'Organization', name: 'Yiwu Cenova Import and Export Co., Ltd.' },
@@ -1752,7 +1833,10 @@ async function renderProductPage(env, slug) {
     crumb([{ name: 'Home', href: '/' }, { name: cat.en, href: '/c/' + cat.slug + '/' }, { name: nameEn }]) +
     '<h1>' + escHtml(nameEn) + '</h1>' +
     '<p class="sub">' + escHtml(cat.en) + (p.sku ? ' · SKU ' + escHtml(p.sku) : '') + ' · Wholesale &amp; Custom Orders</p>' +
-    (img ? '<img class="hero-img" src="' + escHtml(img) + '" alt="' + escHtml(nameEn + ' - ' + cat.en) + '" width="1080" height="800">' : '') +
+    (img ? '<img class="hero-img" id="pdpHero" src="' + escHtml(img) + '" alt="' + escHtml(nameEn + ' - ' + cat.en) + '" width="1080" height="800">' : '') +
+    (galleryImgs.length ? '<div class="gal">' + [img, ...galleryImgs].filter(Boolean).map(u =>
+      '<button class="gth" data-u="' + escHtml(u) + '"><img src="' + escHtml(u) + '" alt="' + escHtml(nameEn) + ' view" loading="lazy"></button>'
+    ).join('') + '</div>' : '') +
     '<h2>Product Overview</h2><p>' + escHtml(desc) + '</p>' + specHtml +
     '<h2>Application Scenarios</h2>' +
     '<p>This ' + escHtml(cat.en.toLowerCase()) + ' is selected by wholesalers and retailers for everyday hair styling and fashion accessory lines. ' +
@@ -1764,7 +1848,10 @@ async function renderProductPage(env, slug) {
     'Contact us for the latest wholesale price and lead time.</p>' +
     faqHtml + relatedHtml +
     '<a class="cta" href="/#contact">Request a Quote</a>' +
-    '<a class="cta alt" href="/c/' + cat.slug + '/">More ' + escHtml(cat.en) + '</a>';
+    '<a class="cta alt" href="/c/' + cat.slug + '/">More ' + escHtml(cat.en) + '</a>' +
+    (galleryImgs.length ? '<script>document.querySelectorAll(".gth").forEach(function(b){b.onclick=function(){' +
+      'var h=document.getElementById("pdpHero");if(h)h.src=b.getAttribute("data-u");' +
+      'document.querySelectorAll(".gth").forEach(function(x){x.classList.remove("on")});b.classList.add("on")}});</script>' : '');
   return new Response(seoPageHead(title, desc, canonical, schema, { ogImage: img || undefined, ogType: 'product', head: await analyticsHead(env) }) + body + seoPageFoot(), {
     status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=3600' }
   });
@@ -1883,7 +1970,19 @@ async function renderSitemap(env) {
   const seoRows = await env.DB.prepare('SELECT sku, slug FROM product_seo').all();
   const seoBySku = {};
   for (const s of (seoRows.results || [])) if (s.sku) seoBySku[s.sku] = s;
-  for (const p of (rows.results || [])) cats.push('/p/' + encodeURIComponent(productSlug(p, seoBySku[p.sku])) + '/');
+  // 波D-1：定时下架的产品不进 sitemap（与 PDP 404 同口径，搜索引擎自动衰减）
+  let opsHiddenSet = new Set();
+  try {
+    const nowS = new Date().toISOString().replace('T', ' ').slice(0, 19);
+    const opsRows = await env.DB.prepare('SELECT sku, hide_at, show_at FROM product_ops').all();
+    for (const o of (opsRows.results || [])) {
+      if (opsHidden(o, nowS)) opsHiddenSet.add(String(o.sku || '').toLowerCase());
+    }
+  } catch (e) { /* 表未建 = 无隐藏 */ }
+  for (const p of (rows.results || [])) {
+    if (opsHiddenSet.has(String(p.sku || '').toLowerCase())) continue;
+    cats.push('/p/' + encodeURIComponent(productSlug(p, seoBySku[p.sku])) + '/');
+  }
   // 2026-11-30 SEO 修复：URL 去重（sitemap 不允许重复 <loc>）
   const seenUrl = new Set();
   for (const u of cats) {
@@ -2157,6 +2256,23 @@ export default {
           }
         }
       }
+      // 波D-1：商品运营旁表（MOQ/库存/定时上下架）。ensureShop 是进程级 once，
+      // product_ops 缺表时 productOpsMap 静默空表 = 全部不限，绝不因运营表拖垮产品区。
+      let opsMap = {};
+      try { await ensureShop(env); opsMap = await productOpsMap(env); } catch (e) { opsMap = {}; }
+      const nowIso = new Date().toISOString().replace('T', ' ').slice(0, 19);
+      const opsOf = (p) => (p && p.sku) ? opsMap[String(p.sku).toLowerCase()] : null;
+      // 扁平行也带运营标记（管理后台/发布对账 ?flat=1 消费）
+      for (const p of rows) {
+        const o = opsOf(p);
+        p.moq = o ? Number(o.moq || 0) : 0;
+        p.stock = o ? Number(o.stock) : -1;
+        if (!Number.isInteger(p.stock)) p.stock = -1;
+        p.ops_hidden = opsHidden(o, nowIso);
+      }
+      // 定时隐藏的行绝不进访客视图；?flat=1（管理/对账）保留全量便于运营
+      const adminFlat = url.searchParams.get('flat') === '1';
+      if (!adminFlat) rows = rows.filter(p => !p.ops_hidden);
       const out = { products: rows, grouped: hasVariant, taxonomy: hasTaxonomy };
       // 批发档客户看到的价格换成 price_wholesale（为 0 时保持零售价）。
       // 会话探测失败一律当零售客，绝不因为鉴权异常把批发价漏给访客。
@@ -2195,10 +2311,13 @@ export default {
           if (!card.family && p.family) card.family = p.family;
           if ((!card.styles || !card.styles.length) && p.styles)
             card.styles = String(p.styles).split(',').filter(Boolean);
+          const opx = opsOf(p) || {};
           card.variants.push({
             id: p.id, sku: p.sku, image: p.image, name: p.name,
             color: p.color || '', color2: p.color2 || p.color || '',
-            pattern: Number(p.pattern || 0) === 1, price: Number(p.price || 0)
+            pattern: Number(p.pattern || 0) === 1, price: Number(p.price || 0),
+            moq: Number(opx.moq || 0) || 0,
+            stock: Number.isInteger(Number(opx.stock)) ? Number(opx.stock) : -1
           });
           // 卡价 = 各花色里的最低有效价（未定价 0 不参与比较）；全 0 时保持 0=询价
           const pv = Number(p.price || 0);
@@ -2226,6 +2345,14 @@ export default {
         for (const card of byKey.values()) {
           card.variants.forEach(v => { v.label = v.name || v.sku || ''; });
           card.variant_count = card.variants.length;
+          // 波D-1 卡级运营聚合：MOQ 取各花色最大值（保证任一花色都够量）；
+          // 全部花色 stock=0 → 整卡售罄；任一花色不管库存(-1) → 卡不管库存
+          card.moq = Math.max(0, ...card.variants.map(v => v.moq || 0));
+          const sts = card.variants.map(v => v.stock);
+          card.stock = sts.some(s => s === -1) ? -1 : Math.max(...sts);
+          card.sold_out = sts.every(s => s === 0);
+          const avail = sts.filter(s => s > 0);
+          if (avail.length && !card.sold_out) card.low_stock = Math.min(...avail);
         }
         out.cards = [...byKey.values()];
       }
@@ -2854,6 +2981,15 @@ export default {
         } catch (e) { inq = {}; }
         let prod = { total: 0, unpriced: 0, seoMissing: 0 };
         try {
+          // 波D-1：售罄/低库存（低库存口径 = stock 在 1..10）
+          try {
+            const st = await env.DB.prepare(
+              "SELECT SUM(CASE WHEN stock=0 THEN 1 ELSE 0 END) AS so, " +
+              "SUM(CASE WHEN stock>0 AND stock<=10 THEN 1 ELSE 0 END) AS low FROM product_ops"
+            ).first();
+            prod.soldOut = (st && st.so) || 0;
+            prod.lowStock = (st && st.low) || 0;
+          } catch (e) { prod.soldOut = 0; prod.lowStock = 0; }
           const p = await env.DB.prepare(
             "SELECT COUNT(*) AS n, SUM(CASE WHEN price IS NULL OR price<=0 THEN 1 ELSE 0 END) AS unp FROM products"
           ).first();
@@ -3047,6 +3183,73 @@ export default {
             num: o2.num, status: o2.status, total: money(o2.total_cents), created_at: o2.created_at
           }))
         });
+      }
+
+      // 波D-1：商品运营（MOQ/库存/定时上下架）读写。sku 大小写不敏感，存小写。
+      if (route === '/shop-admin/product-ops' && method === 'GET') {
+        const r = await env.DB.prepare(
+          'SELECT sku, moq, stock, hide_at, show_at, updated_at FROM product_ops ORDER BY sku LIMIT 2000'
+        ).all().catch(() => ({ results: [] }));
+        return json({ ops: r.results || [] });
+      }
+      if (route === '/shop-admin/product-ops' && method === 'POST') {
+        let body; try { body = await request.json(); } catch { return json({ error: 'invalid json' }, 400); }
+        const items = Array.isArray(body && body.items) ? body.items.slice(0, 500) : [];
+        if (!items.length) return json({ error: 'items[] required' }, 400);
+        const DT = /^\d{4}-\d{2}-\d{2}( \d{2}:\d{2}(:\d{2})?)?$/;
+        const stmts = [];
+        for (const it of items) {
+          const sku = String((it && it.sku) || '').trim().toLowerCase().slice(0, 80);
+          if (!sku) continue;
+          let moq = Math.floor(Number(it && it.moq)); if (!(moq >= 0) || moq > 999999) moq = 0;
+          let stock = Math.floor(Number(it && it.stock));
+          if (stock !== 0 && !(stock > 0)) stock = -1; // 非正非零一律 = 不管库存
+          if (stock > 999999) stock = 999999;
+          let hide = String((it && it.hide_at) || '').trim().slice(0, 19);
+          let show = String((it && it.show_at) || '').trim().slice(0, 19);
+          if (hide && !DT.test(hide)) hide = '';
+          if (show && !DT.test(show)) show = '';
+          if (hide.length === 16) hide += ':00';
+          if (show.length === 16) show += ':00';
+          if (!moq && stock === -1 && !hide && !show) { // 全默认 = 删除该行，回到无约束
+            stmts.push(env.DB.prepare('DELETE FROM product_ops WHERE sku=?').bind(sku));
+            continue;
+          }
+          stmts.push(env.DB.prepare(
+            'INSERT INTO product_ops (sku, moq, stock, hide_at, show_at, updated_at) ' +
+            'VALUES (?,?,?,?,?,datetime(\'now\')) ' +
+            'ON CONFLICT(sku) DO UPDATE SET moq=excluded.moq, stock=excluded.stock, ' +
+            'hide_at=excluded.hide_at, show_at=excluded.show_at, updated_at=datetime(\'now\')'
+          ).bind(sku, moq, stock, hide, show));
+        }
+        if (!stmts.length) return json({ error: 'no valid sku' }, 400);
+        await env.DB.batch(stmts);
+        return json({ ok: true, saved: stmts.length });
+      }
+
+      // 波D-3：多图画廊读写（gh_img 公网 URL 才行，拒绝 data:/javascript:）
+      if (route === '/shop-admin/gallery' && method === 'GET') {
+        const sku = String(url.searchParams.get('sku') || '').trim().toLowerCase().slice(0, 80);
+        if (!sku) return json({ error: 'sku required' }, 400);
+        const r = await env.DB.prepare(
+          'SELECT url, sort FROM product_gallery WHERE sku=? ORDER BY sort, created_at'
+        ).bind(sku).all().catch(() => ({ results: [] }));
+        return json({ gallery: r.results || [] });
+      }
+      if (route === '/shop-admin/gallery' && method === 'POST') {
+        let body; try { body = await request.json(); } catch { return json({ error: 'invalid json' }, 400); }
+        const sku = String((body && body.sku) || '').trim().toLowerCase().slice(0, 80);
+        if (!sku) return json({ error: 'sku required' }, 400);
+        const urls = (Array.isArray(body && body.urls) ? body.urls : [])
+          .map(u => String(u || '').trim()).filter(u => /^https:\/\//i.test(u) && u.length < 500).slice(0, 12);
+        if (body.remove) { // 整表替换语义：先删后插，urls=[] = 清空
+          await env.DB.prepare('DELETE FROM product_gallery WHERE sku=?').bind(sku).run();
+        }
+        const stmts = urls.map((u, i) => env.DB.prepare(
+          'INSERT OR IGNORE INTO product_gallery (sku, url, sort) VALUES (?,?,?)'
+        ).bind(sku, u, i));
+        if (stmts.length) await env.DB.batch(stmts);
+        return json({ ok: true, count: urls.length });
       }
 
       // 后台开号（批发老客户用）：管理员直接建账户并指定档位，不走公开注册。
