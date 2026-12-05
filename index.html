@@ -384,6 +384,9 @@
   .filterbar select{padding:8px 10px;border:1px solid var(--line);background:#2e2119;font-size:12px;color:var(--muted);cursor:pointer}
   .card .pen{position:absolute;top:14px;left:14px;background:rgba(15,14,12,.6);color:#fff;border:1px solid rgba(255,255,255,.4);padding:4px 12px;font-size:12px;cursor:pointer;letter-spacing:.1em;display:none;font-family:inherit}
   .edit-on .card .pen{display:block}
+  .card .opsb{position:absolute;top:14px;left:96px;background:rgba(90,60,20,.72);color:#ffe9c8;border:1px solid rgba(255,255,255,.4);padding:4px 10px;font-size:12px;cursor:pointer;letter-spacing:.06em;display:none;font-family:inherit;z-index:2}
+  .edit-on .card .opsb{display:block}
+  .card .stockbar{font-size:11px;letter-spacing:.05em;padding-left:2px}
   .card{cursor:pointer}
   .lightbox{position:fixed;inset:0;z-index:60;background:rgba(15,14,12,.92);display:flex;align-items:center;justify-content:center;flex-direction:column;padding:4vh 4vw;cursor:zoom-out}
   .lightbox[hidden]{display:none}
@@ -2492,16 +2495,23 @@ function render(items) {
     // 批发客看到的价格已被服务端换成 price_wholesale（card.tier==='wholesale'），
     // 这里只补一个标记，避免客户把批发价当零售价去比对别家。
     const isWhole = it.tier === 'wholesale';
+    // 波D-1：售罄/低库存/MOQ 标记（服务端 card.sold_out / card.low_stock / card.moq）
+    const soldOut = it.sold_out === true;
+    let stockNote = '';
+    if (soldOut) stockNote = '<div class="stockbar sans" style="color:#b54848">Sold Out · inquire for restock</div>';
+    else if (Number(it.low_stock) > 0 && Number(it.low_stock) <= 10) stockNote = '<div class="stockbar sans" style="color:#c98a1b">Only '+it.low_stock+' left</div>';
+    const moqNote = (it.moq && it.moq > 1) ? '<div class="stockbar sans" style="color:#7d7770">MOQ '+it.moq+' pcs</div>' : '';
     const priceHtml = editMode ? '' : (pv>0
-      ? `<div class="price sans">$${pv.toFixed(2)}<i>${isWhole?'USD · 批发':'USD'}</i></div>`
-      : `<div class="price sans">询价<i>INQ</i></div>`);
-    el.innerHTML = `<img src="${esc(lead.image||it.image)}" alt="${esc(it.name)}" loading="lazy">
+      ? `<div class="price sans">$${pv.toFixed(2)}<i>${isWhole?'USD · 批发':it.tier==='custom'?'USD · Your price':'USD'}</i></div>${stockNote}${moqNote}`
+      : `<div class="price sans">询价<i>INQ</i></div>${moqNote}`);
+    el.innerHTML = `<img src="${esc(lead.image||it.image)}" alt="${esc(it.name)}" loading="lazy"${soldOut?' style="filter:grayscale(.9);opacity:.55"':''}>
       <div class="shade"></div>
+      ${soldOut?'<div class="sans" style="position:absolute;top:10px;left:10px;background:#b54848;color:#fff;font-size:11px;padding:2px 10px;border-radius:3px;letter-spacing:.1em;z-index:2">SOLD OUT</div>':''}
       ${tagHtml}
       ${strip}
       ${priceHtml}
       <div class="cap"><h3>${esc(it.baseName||it.name)}</h3><p class="sans">${esc(sub)}</p></div>
-      ${editMode && !String(it.id).startsWith('d') ? '<button class="pen sans" data-id="'+esc(it.id)+'">改信息</button><button class="del sans" data-id="'+esc(it.id)+'">删除</button>':''}`;
+      ${editMode && !String(it.id).startsWith('d') ? '<button class="pen sans" data-id="'+esc(it.id)+'">改信息</button><button class="opsb sans" data-id="'+esc(it.id)+'" title="MOQ / 库存 / 定时上下架 / 画廊">📦 运营</button><button class="del sans" data-id="'+esc(it.id)+'">删除</button>':''}`;
     el._card = it;
     grid.appendChild(el);
   }
@@ -2557,7 +2567,114 @@ function render(items) {
       else load();
     }finally{ b.disabled=false; }
   });
+  // 波D-1/D-3：商品运营面板（MOQ/库存/定时上下架 + 画廊）
+  grid.querySelectorAll('.opsb').forEach(b=>b.onclick=async()=>{
+    const it=(liveItems||[]).find(x=>String(x.id)===b.dataset.id); if(!it) return;
+    openOpsPanel(it);
+  });
 }
+
+/* ---- 波D：商品运营面板 ---- */
+let opsPanelEl=null;
+function opsSkuOf(it){
+  // 运营键=卡片主 sku；卡内各花色分别有 sku，取 variants 全量（面板里逐行编辑）
+  return it;
+}
+async function openOpsPanel(it){
+  if(!opsPanelEl){
+    opsPanelEl=document.createElement('div'); opsPanelEl.id='opsPanel';
+    opsPanelEl.style.cssText='position:fixed;inset:0;z-index:200;background:rgba(20,14,10,.55);display:flex;align-items:center;justify-content:center;padding:20px';
+    document.body.appendChild(opsPanelEl);
+    opsPanelEl.onclick=e=>{ if(e.target===opsPanelEl) closeOps(); };
+  }
+  const vs=(it.variants&&it.variants.length)?it.variants:[{sku:it.sku,name:it.label||it.name,color:'',stock:it.stock,moq:it.moq}];
+  opsPanelEl.innerHTML='<div style="background:#fffdf9;border-radius:12px;max-width:860px;width:100%;max-height:88vh;overflow:auto;padding:22px 26px;color:#0f0e0c">'+
+    '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">'+
+    '<b style="font-size:16px">📦 商品运营 · '+esc(it.name||it.sku||'')+'</b>'+
+    '<button class="ghost" onclick="closeOps()">关闭 ✕</button></div>'+
+    '<div style="font-size:12px;color:#7d7770;margin-bottom:10px">每个花色一行：MOQ（0=不限）、库存（-1=不管 / 0=售罄 / N=件数）、定时下架 hide_at、定时上架 show_at（留空=不设；时间按 UTC，与站点 datetime 同口径）。</div>'+
+    '<table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:#f4efe7">'+
+    ['花色 / SKU','MOQ','库存','定时上架 show_at','定时下架 hide_at'].map(h=>'<th style="border:1px solid #e7e1d8;padding:6px 8px;text-align:left;font-weight:600">'+h+'</th>').join('')+
+    '</tr></thead><tbody id="opsRows"></tbody></table>'+
+    '<div style="margin-top:14px;text-align:right"><button class="ghost" id="opsSave" style="padding:7px 22px">💾 保存运营设置</button></div>'+
+    '<hr style="border:none;border-top:1px solid #e7e1d8;margin:18px 0">'+
+    '<b style="font-size:14px">🖼 多图画廊（PDP）</b>'+
+    '<div style="font-size:12px;color:#7d7770;margin:4px 0 8px">当前产品主图之外，追加展示图（公网 https 图床 URL，每行一个，最多 8 张）。会同步进 Product Schema 的 image 数组。</div>'+
+    '<div id="galSkuPick" style="margin-bottom:8px;font-size:12px">编辑花色的画廊：<select id="galSku"></select></div>'+
+    '<textarea id="galUrls" style="width:100%;min-height:90px;font:12px/1.7 Consolas,monospace;border:1px solid #e7e1d8;border-radius:6px;padding:8px" placeholder="https://.../img/a.jpg&#10;https://.../img/b.jpg"></textarea>'+
+    '<div style="margin-top:8px;text-align:right"><button class="ghost" id="galLoad">载入现有</button> <button class="ghost" id="galSave">💾 保存画廊</button> <span id="galMsg" style="font-size:12px;color:#7d7770"></span></div>'+
+    '</div>';
+  const tb=opsPanelEl.querySelector('#opsRows');
+  vs.forEach((v,i)=>{
+    const tr=document.createElement('tr');
+    tr.innerHTML='<td style="border:1px solid #e7e1d8;padding:6px 8px">'+esc(v.label||v.color||v.name||'')+
+      '<div style="color:#9a7b4f;font-size:11px">'+esc(v.sku||'—')+'</div></td>'+
+      '<td style="border:1px solid #e7e1d8"><input type="number" min="0" data-f="moq" value="'+(v.moq||0)+'" style="width:70px;padding:4px;border:1px solid #e7e1d8;border-radius:4px"></td>'+
+      '<td style="border:1px solid #e7e1d8"><input type="number" min="-1" data-f="stock" value="'+(v.stock==null?-1:v.stock)+'" style="width:70px;padding:4px;border:1px solid #e7e1d8;border-radius:4px"></td>'+
+      '<td style="border:1px solid #e7e1d8"><input type="text" data-f="show_at" placeholder="YYYY-MM-DD HH:MM" style="width:150px;padding:4px;border:1px solid #e7e1d8;border-radius:4px"></td>'+
+      '<td style="border:1px solid #e7e1d8"><input type="text" data-f="hide_at" placeholder="YYYY-MM-DD HH:MM" style="width:150px;padding:4px;border:1px solid #e7e1d8;border-radius:4px"></td>';
+    tr._sku=v.sku; tb.appendChild(tr);
+  });
+  // 拉现有 ops 回填（product_ops 全表，按 sku 匹配）
+  try{
+    const r=await api('/shop-admin/product-ops'); if(r.ok){
+      const d=await r.json(); const m={}; (d.ops||[]).forEach(o=>m[String(o.sku).toLowerCase()]=o);
+      tb.querySelectorAll('tr').forEach(tr=>{
+        const o=m[String(tr._sku||'').toLowerCase()]; if(!o) return;
+        tr.querySelector('[data-f=moq]').value=o.moq||0;
+        tr.querySelector('[data-f=stock]').value=o.stock;
+        tr.querySelector('[data-f=show_at]').value=(o.show_at||'').slice(0,16);
+        tr.querySelector('[data-f=hide_at]').value=(o.hide_at||'').slice(0,16);
+      });
+    }
+  }catch(e){}
+  opsPanelEl.querySelector('#opsSave').onclick=async()=>{
+    const items=[];
+    tb.querySelectorAll('tr').forEach(tr=>{
+      if(!tr._sku) return;
+      items.push({sku:tr._sku,
+        moq:Number(tr.querySelector('[data-f=moq]').value)||0,
+        stock:tr.querySelector('[data-f=stock]').value===''?-1:Number(tr.querySelector('[data-f=stock]').value),
+        show_at:tr.querySelector('[data-f=show_at]').value.trim(),
+        hide_at:tr.querySelector('[data-f=hide_at]').value.trim()});
+    });
+    if(!items.length){ alert('没有可保存的花色（缺 SKU）'); return; }
+    const btn=opsPanelEl.querySelector('#opsSave'); btn.disabled=true;
+    try{
+      const r=await api('/shop-admin/product-ops',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({items})});
+      const d=await r.json().catch(()=>({}));
+      if(r.ok&&d.ok){ alert('已保存 '+d.saved+' 个花色的运营设置'); load(); }
+      else alert('保存失败：'+(d.error||r.status));
+    }catch(e){ alert('网络异常'); }
+    btn.disabled=false;
+  };
+  // 画廊：SKU 下拉
+  const sel=opsPanelEl.querySelector('#galSku');
+  sel.innerHTML=vs.filter(v=>v.sku).map(v=>'<option value="'+esc(v.sku)+'">'+esc((v.label||v.color||v.name||'')+' · '+v.sku)+'</option>').join('')||'<option value="">（本卡无 SKU，无法设画廊）</option>';
+  const gm=opsPanelEl.querySelector('#galMsg');
+  opsPanelEl.querySelector('#galLoad').onclick=async()=>{
+    const sku=sel.value; if(!sku){gm.textContent='无 SKU';return;}
+    gm.textContent='读取…';
+    try{ const r=await api('/shop-admin/gallery?sku='+encodeURIComponent(sku)); const d=await r.json();
+      opsPanelEl.querySelector('#galUrls').value=(d.gallery||[]).map(g=>g.url).join('\n');
+      gm.textContent=(d.gallery||[]).length?('已载入 '+d.gallery.length+' 张'):'';
+    }catch(e){ gm.textContent='读取失败'; }
+  };
+  opsPanelEl.querySelector('#galSave').onclick=async()=>{
+    const sku=sel.value; if(!sku){gm.textContent='无 SKU';return;}
+    const urls=opsPanelEl.querySelector('#galUrls').value.split(/\n+/).map(s=>s.trim()).filter(Boolean);
+    const bad=urls.filter(u=>!/^https:\/\//i.test(u));
+    if(bad.length&&!confirm('有 '+bad.length+' 行不是 https URL，将被忽略。继续？')) return;
+    gm.textContent='保存…';
+    try{
+      const r=await api('/shop-admin/gallery',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sku,urls:urls.filter(u=>/^https:\/\//i.test(u)),remove:true})});
+      const d=await r.json().catch(()=>({}));
+      gm.textContent=d.ok?('✔ 画廊 '+d.count+' 张已保存'):('✖ '+(d.error||r.status));
+    }catch(e){ gm.textContent='网络异常'; }
+  };
+  opsPanelEl.style.display='flex';
+}
+function closeOps(){ if(opsPanelEl) opsPanelEl.style.display='none'; }
 
 /* ---- 产品区：分类归纳（品类/款式/尺寸/色系 四层筛选）+ 搜索 + 排序 + 灯箱 ---- */
 let liveItems = [], flatItems = [], searchQ = '', sortMode = 'rank';
@@ -3284,11 +3401,14 @@ function paintCartBadge(){
 function cartAdd(it){
   const id=Number(it.id), price=Number(it.price||0);
   if(!(id>0) || !(price>0)){ toast('该商品未定价，请用「询盘」询价','err'); return; }
+  // 波D-1：售罄禁加；MOQ 首件直接补足起订量（服务端还会二次权威校验）
+  if(Number(it.stock)===0 || it.sold_out===true){ toast('这款已售罄，可发询盘问补货','err'); return; }
+  const moq=Math.max(1, Number(it.moq||0));
   const ex=cart.find(x=>x.id===id);
   if(ex) ex.qty=Math.min(ex.qty+1, 999999);
-  else cart.push({id, sku:it.sku||'', name:(it.name||'').slice(0,120), image:it.image||'', price, qty:1});
-  cartSave(); toast('已加入购物车：'+(it.sku||'')+' ×1','ok');
-  lmEvent('add_to_cart',{item_name:(it.name||'').slice(0,120),item_id:it.sku||String(id),price:price,currency:'USD',quantity:1});
+  else cart.push({id, sku:it.sku||'', name:(it.name||'').slice(0,120), image:it.image||'', price, qty:moq});
+  cartSave(); toast('已加入购物车：'+(it.sku||'')+' ×'+moq+(moq>1?'（MOQ）':''),'ok');
+  lmEvent('add_to_cart',{item_name:(it.name||'').slice(0,120),item_id:it.sku||String(id),price:price,currency:'USD',quantity:moq});
 }
 function toast(msg, cls){
   let t=document.getElementById('shopToast');
@@ -4107,6 +4227,8 @@ const WIDGETS={
         L(o.paid+o.processing,'已收款待处理 → 商城面板','shop')+
         L(i.new,'未回复询盘 → 询盘面板','inq')+
         L(p.unpriced,'未定价产品 → 产品管理','prod')+
+        L(p.soldOut,'售罄 SKU → 产品运营（编辑态📦）','prod')+
+        L(p.lowStock,'低库存(≤10) → 产品运营','prod')+
         L(p.seoMissing,'缺英文 SEO → 工作台 AI 批量','none');
       b.querySelectorAll('[data-act]').forEach(el=>{el.onclick=()=>{
         $('#dashCockpit').classList.remove('on');
