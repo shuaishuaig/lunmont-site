@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<!-- build-tag: 2026-12-06 waveE2 sitecheck-widget -->
+<!-- build-tag: 2026-12-06 waveF audit-widget -->
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Hair Clips & Hair Accessories Manufacturer | LUNMONT</title>
 <meta name="description" content="LUNMONT is a Yiwu hair clip and hair accessories manufacturer offering acetate clips, claw clips and custom wholesale orders with low MOQ. Request a quote today.">
@@ -4323,7 +4323,7 @@ $('#saAnalyticsSave').onclick=async()=>{
 /* ================= 管理驾驶舱（2026-12-06 波A） =================
    部件注册制：每个部件 {id, title, load(), render(body,data)}；
    布局（顺序/宽度/隐藏）+ KPI 目标值存 D1 settings.admin_dash，双端一致。 */
-const DASH_DEFAULT=[['kpi',12],['todo',6],['trend',6],['topsku',6],['country',4],['inquiry',4],['seo',4],['sitecheck',4],['quick',12],['ga4',6]]
+const DASH_DEFAULT=[['kpi',12],['todo',6],['trend',6],['topsku',6],['country',4],['inquiry',4],['seo',4],['sitecheck',4],['audit',4],['quick',12],['ga4',6]]
   .map(([id,w])=>({id:id,w:w,hidden:false}));
 const WIDGETS={
   kpi:{title:'核心指标 KPI',async load(){const d=(($('#dashDays')||{}).value)||'90';const r=await api('/shop-admin/stats?days='+d);return r.ok?r.json():null;},
@@ -4439,6 +4439,18 @@ const WIDGETS={
           :(d.problems||[]).slice(0,6).map(p=>'<div class="dash-line"><span style="color:#b54848;font-size:12px">· '+esc(String(p))+'</span></div>').join(''))+
         (ok?'':'<div class="dash-line"><span class="act" data-act="refresh">处理后重取记录 ↻</span></div>');
       const rc=b.querySelector('[data-act=refresh]');if(rc)rc.onclick=()=>dashLoadData();
+    }},
+  audit:{title:'🧭 操作审计',load:async()=>{const r=await api('/shop-admin/audit?limit=12');if(!r.ok)return null;return (await r.json()).audit;},
+    render(b,d){ if(!d){b.innerHTML='<div class="dash-empty">读取失败</div>';return;}
+      if(!d.length){b.innerHTML='<div class="dash-empty">暂无后台操作记录</div>';return;}
+      const ZH={'order.status':'改订单状态','order.ship':'发货','order.confirm-paid':'确认到账',
+        'settings':'改收款设置','wire-config':'改汇款账号','customer.create':'开客户账号',
+        'customer.update':'改客户','customer-prices':'设专属价','product-ops':'商品运营',
+        'gallery':'商品画廊','post.create':'发博客','post.update':'改博客','post.delete':'删博客',
+        'products/prices':'改批发价'};
+      b.innerHTML=d.map(a=>'<div class="dash-line"><span>'+(ZH[a.action]||esc(a.action))+
+        ' <span style="color:#9a917f">'+esc(String(a.target||'').slice(0,28))+'</span></span>'+
+        '<span style="color:#9a917f;font-size:11px" title="'+esc((a.created_at||'')+' '+(a.detail||''))+'">'+esc(x2d(a.created_at))+'</span></div>').join('');
     }}
 };
 function x2d(s){return String(s||'').slice(5);}
