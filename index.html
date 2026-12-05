@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<!-- build-tag: 2026-12-06 waveD ops-panel soldout moq gallery -->
+<!-- build-tag: 2026-12-06 waveE blog-admin -->
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Hair Clips & Hair Accessories Manufacturer | LUNMONT</title>
 <meta name="description" content="LUNMONT is a Yiwu hair clip and hair accessories manufacturer offering acetate clips, claw clips and custom wholesale orders with low MOQ. Request a quote today.">
@@ -671,6 +671,7 @@ body.has-snaps .hero .cap h1{font-size:clamp(28px,3vw,40px);line-height:1.32}
   <button type="button" class="ghost" id="layoutToggle">区块布局</button>
   <button type="button" class="ghost" id="inqToggle">询盘</button>
   <button type="button" class="ghost" id="shopAdminToggle">商城</button>
+  <button type="button" class="ghost" id="blogToggle">📝 博客</button>
   <button type="button" class="ghost" id="dashToggle">🎛 驾驶舱</button>
   <span class="draft-badge" id="draftBadge" hidden>● 有草稿未发布</span>
   <span class="st" id="contentStatus"></span>
@@ -726,6 +727,18 @@ body.has-snaps .hero .cap h1{font-size:clamp(28px,3vw,40px);line-height:1.32}
   </div>
   <div class="ai-status" id="layStatus"></div>
 </div>
+<div id="blogAdm"><div class="ba-wrap sans">
+  <div style="display:flex;align-items:center;gap:12px">
+    <b style="font-size:17px">📝 博客管理（采购指南 CMS）</b>
+    <button type="button" class="ghost" id="baNew">＋ 新建文章</button>
+    <a href="/blog/" target="_blank" class="ghost" style="text-decoration:none;padding:4px 10px">前台预览 ↗</a>
+    <span style="flex:1"></span>
+    <span id="baMsg" style="font-size:12px;color:#8a7a60"></span>
+    <button type="button" class="ghost" id="baClose">关闭 ✕</button>
+  </div>
+  <div class="ba-list" id="baList"></div>
+  <div id="baEditor"></div>
+</div></div>
 <div class="markpanel sans" id="inqPanel" hidden>
   <div class="mp-head"><b>访客询盘</b><span><select id="inqFilter" title="按状态筛选" style="font-size:12px;padding:3px 6px"><option value="">全部状态</option><option value="new">待处理 New</option><option value="replied">已回复 Replied</option><option value="archived">已归档 Archived</option></select> <button type="button" id="inqRefresh">刷新</button><button type="button" id="inqClose">关闭</button></span></div>
   <div id="inqList"></div>
@@ -853,6 +866,19 @@ body.has-snaps .hero .cap h1{font-size:clamp(28px,3vw,40px);line-height:1.32}
 .dash-btns button{font-size:12px;padding:6px 12px;border:1px solid var(--border,#e2d9c8);border-radius:8px;background:transparent;color:var(--tx,#0f0e0c);cursor:pointer}
 .dash-btns button:hover{border-color:#d9a441}
 @media(max-width:900px){.dash-grid{grid-template-columns:repeat(4,1fr)}.dash-w{grid-column:span 4!important}.dash-kpi{grid-template-columns:repeat(2,1fr)}}
+#blogAdm{position:fixed;inset:0;z-index:130;background:#f7f4ee;color:#0f0e0c;overflow:auto;display:none}
+#blogAdm.on{display:block}
+.ba-wrap{max-width:1080px;margin:0 auto;padding:22px 20px 60px}
+.ba-list{display:grid;gap:8px;margin:14px 0}
+.ba-row{display:flex;gap:10px;align-items:center;background:#fffdf9;border:1px solid #e7e1d8;border-radius:9px;padding:9px 14px;font-size:13px}
+.ba-row .grow{flex:1;min-width:0}
+.ba-row .muted{color:#9a917f;font-size:11px}
+.ba-editor{background:#fffdf9;border:1px solid #e7e1d8;border-radius:12px;padding:18px 20px;margin-top:16px}
+.ba-editor label{display:block;font-size:12px;color:#6a6456;margin:10px 0 3px}
+.ba-editor input[type=text],.ba-editor textarea,.ba-editor select{width:100%;padding:7px 9px;border:1px solid #ddd4c4;border-radius:6px;font:inherit;background:#fff;color:#0f0e0c}
+.ba-editor textarea.ba-body{min-height:340px;font:13px/1.7 Consolas,monospace}
+.ba-tools button{font-size:12px;padding:3px 10px;border:1px solid #ddd4c4;border-radius:5px;background:#fff;cursor:pointer;margin-right:4px}
+.ba-tools button:hover{border-color:#9a7b4f;color:#9a7b4f}
 </style>
 <div id="dashCockpit">
   <div class="dash-head">
@@ -3032,6 +3058,112 @@ function renderInqList(){
     else { inqPanelStatus('备注保存失败','err'); b.disabled=false; }
   };});
 }
+/* ---- 波E：博客 CMS 管理面板 ---- */
+let baCache = [];
+function baMsg(t){ const e=$('#baMsg'); if(e) e.textContent=t||''; }
+async function baLoadList(){
+  const box=$('#baList'); box.innerHTML='<span class="muted" style="color:#9a917f">读取中…</span>';
+  try{
+    const r=await api('/shop-admin/posts'); const d=await r.json();
+    baCache=d.posts||[];
+    if(!baCache.length){ box.innerHTML='<div class="ba-row">还没有文章。点「＋ 新建文章」开始，或让工作台 AI 批量生成首批采购指南。</div>'; return; }
+    box.innerHTML=baCache.map(p=>'<div class="ba-row"><div class="grow"><b>'+esc(p.title)+'</b>'+
+      '<div class="muted">/blog/'+esc(p.slug)+'/ · '+esc(p.updated_at||'')+' · '+(p.len||0)+' 字符</div></div>'+
+      (p.published?'<span style="color:#3d8b5f;font-size:12px">● 已发布</span>':'<span style="color:#c98a1b;font-size:12px">○ 草稿</span>')+
+      '<button class="ghost" data-a="edit" data-id="'+p.id+'">编辑</button> '+
+      '<button class="ghost" data-a="del" data-id="'+p.id+'">删除</button></div>').join('');
+    box.querySelectorAll('[data-a=edit]').forEach(b=>b.onclick=()=>baOpenEditor(Number(b.dataset.id)));
+    box.querySelectorAll('[data-a=del]').forEach(b=>b.onclick=async()=>{
+      const p=baCache.find(x=>x.id==b.dataset.id); if(!p) return;
+      if(!confirm('删除文章《'+p.title+'》？前台立即 404。')) return;
+      const r=await api('/shop-admin/post/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:p.id})});
+      if(r.ok){ baMsg('已删除'); baLoadList(); } else baMsg('删除失败');
+    });
+  }catch(e){ box.innerHTML='<span style="color:#b54848">读取失败</span>'; }
+}
+function baTags(v){
+  return Array.from(new Set(String(v||'').split(/[,，]/).map(s=>s.trim().toLowerCase().replace(/[^a-z0-9-]+/g,'-').replace(/^-+|-+$/g,'')).filter(Boolean)).values()).slice(0,8).join(', ');
+}
+function baOpenEditor(id){
+  const ed=$('#baEditor');
+  const fill=p=>{
+    ed.innerHTML='<div class="ba-editor">'+
+      '<div style="display:flex;gap:10px;align-items:center"><b style="flex:1">'+(id?'编辑文章':'新建文章')+'</b>'+
+      '<button class="ghost" data-a="preview">👁 新窗口预览</button><button class="ghost" data-a="close">收起</button></div>'+
+      '<label>标题 Title（英文，访客可见）</label><input type="text" id="baTitle" maxlength="160" value="'+esc(p.title||'')+'">'+
+      '<label>slug（URL：/blog/&lt;slug&gt;/，留空=从标题生成）</label><input type="text" id="baSlug" maxlength="80" value="'+esc(p.slug||'')+'">'+
+      '<label>Meta Description（≤200，建议 150~160）</label><input type="text" id="baMeta" maxlength="200" value="'+esc(p.meta_desc||'')+'">'+
+      '<label>封面图 URL（https 或站内 /assets/…）</label><input type="text" id="baCover" value="'+esc(p.cover||'')+'">'+
+      '<label>标签（逗号分隔）</label><input type="text" id="baTags" value="'+esc(baTags(p.tags))+'">'+
+      '<label>正文 HTML（保存时服务端白名单净化：script/iframe/内联样式会被剥掉）</label>'+
+      '<div class="ba-tools" style="margin:6px 0"><button data-t="h2">H2</button><button data-t="h3">H3</button><button data-t="p">段落</button><button data-t="ul">列表</button><button data-t="a">链接</button><button data-t="img">图片</button><button data-t="strong">粗体</button><button data-t="table">表格</button><button data-t="blockquote">引用</button></div>'+
+      '<textarea class="ba-body" id="baBody" placeholder="<h2>Why MOQ Matters…">'+esc(p.body_html||'')+'</textarea>'+
+      '<div style="display:flex;gap:12px;align-items:center;margin-top:12px">'+
+      '<label style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="baPub" '+(p.published?'checked':'')+'>发布（不勾=草稿）</label>'+
+      '<span style="flex:1"></span><button class="ghost" data-a="save" style="padding:7px 24px;border-color:#9a7b4f;color:#9a7b4f">💾 保存</button></div>'+
+      '</div>';
+    ed.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{
+      const ta=ed.querySelector('#baBody'), i=ta.selectionStart||0, cur=ta.value;
+      const wrap={h2:'<h2>|</h2>',h3:'<h3>|</h3>',p:'<p>|</p>',a:'<a href="https://">|</a>',strong:'<strong>|</strong>',blockquote:'<blockquote>|</blockquote>'}[b.dataset.t];
+      if(wrap){ const ins=wrap.replace('|',cur.slice(i,ta.selectionEnd||i)||'text'); ta.value=cur.slice(0,i)+ins+cur.slice(ta.selectionEnd||i); ta.focus(); }
+      else if(b.dataset.t==='ul') ta.value+='\n<ul>\n<li>Point</li>\n</ul>';
+      else if(b.dataset.t==='img') ta.value+='\n<img src="https://.../img.jpg" alt="描述">\n';
+      else if(b.dataset.t==='table') ta.value+='\n<table>\n<tr><th>Spec</th><th>Value</th></tr>\n<tr><td>Material</td><td>Cellulose acetate</td></tr>\n</table>\n';
+      ta.dispatchEvent(new Event('input'));
+    });
+    ed.querySelector('[data-a=close]').onclick=()=>{ ed.innerHTML=''; };
+    ed.querySelector('[data-a=preview]').onclick=()=>{
+      // 草稿预览：本地 window.open + document.write 渲染（服务端草稿路径浏览器导航
+      // 带不了 X-Admin-Key，所以不做服务端预览；未保存的改动也会直接体现）
+      const body=baCollect(id);
+      if(!body.title){ alert('先填标题'); return; }
+      const w=window.open('','_blank');
+      if(!w){ alert('浏览器拦截了新窗口，请允许弹窗'); return; }
+      w.document.write('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+
+        '<title>[DRAFT] '+esc(body.title)+'</title><style>'+
+        '*{box-sizing:border-box}body{margin:0;background:#fffdf9;color:#0f0e0c;font:16px/1.7 "PingFang SC","Microsoft YaHei",system-ui,sans-serif}'+
+        'main{max-width:760px;margin:0 auto;padding:40px 20px 80px}h1{font-size:30px;line-height:1.3}h2{border-bottom:1px solid #e7e1d8;padding-bottom:6px}'+
+        'img{max-width:100%;height:auto;border-radius:8px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #e7e1d8;padding:8px 12px;text-align:left}th{background:#f6f1e8}'+
+        'blockquote{border-left:3px solid #9a7b4f;margin:16px 0;padding:6px 18px;color:#5c554c;background:#f8f4ec}'+
+        '.bar{background:#c98a1b;color:#fff;padding:8px 16px;font-size:13px;position:sticky;top:0}a{color:#9a7b4f}'+
+        '</style></head><body><div class="bar">📝 DRAFT preview · slug: '+esc(body.slug||'(auto from title)')+' · 未保存到线上</div><main>'+
+        '<h1>'+esc(body.title)+'</h1>'+
+        (body.meta_desc?'<p style="color:#7d7770">'+esc(body.meta_desc)+'</p>':'')+
+        (body.cover?'<img src="'+esc(body.cover)+'" alt="">':'')+
+        '<div>'+body.body_html+'</div></main></body></html>');
+      w.document.close();
+      baMsg('预览窗口已打开');
+    };
+    ed.querySelector('[data-a=save]').onclick=async()=>{
+      const body=baCollect(id);
+      const r=await api('/shop-admin/post/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      const d=await r.json().catch(()=>({}));
+      if(r.ok&&d.ok){
+        baMsg(d.id?('✔ 已保存 #'+d.id+(body.published?'（已发布）':'（草稿）')):'✔ 已创建');
+        if(id){ baLoadList(); } else { ed.innerHTML=''; baLoadList(); }
+        try{ localStorage.setItem('baLastId', String(d.id||'')); }catch(e){}
+      } else alert('保存失败：'+(d.error||r.status));
+    };
+  };
+  if(id){
+    ed.innerHTML='<span style="color:#9a917f">读取…</span>';
+    api('/shop-admin/post?id='+id).then(r=>r.json()).then(d=>{ if(d.post) fill(d.post); else ed.innerHTML='<span style="color:#b54848">读取失败</span>'; });
+  } else fill({});
+  function baCollect(curId){
+    return { id:curId||0,
+      title:ed.querySelector('#baTitle').value.trim(),
+      slug:ed.querySelector('#baSlug').value.trim(),
+      meta_desc:ed.querySelector('#baMeta').value.trim(),
+      cover:ed.querySelector('#baCover').value.trim(),
+      tags:ed.querySelector('#baTags').value.trim(),
+      body_html:ed.querySelector('#baBody').value,
+      published:ed.querySelector('#baPub').checked?1:0 };
+  }
+}
+$('#blogToggle').onclick=()=>{ $('#blogAdm').classList.add('on'); baLoadList(); };
+$('#baClose').onclick=()=>{ $('#blogAdm').classList.remove('on'); $('#baEditor').innerHTML=''; };
+$('#baNew').onclick=()=>baOpenEditor(0);
+
 async function loadInquiries(){
   inqPanelStatus('读取中…');
   try{
