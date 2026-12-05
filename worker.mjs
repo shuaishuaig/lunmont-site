@@ -5,7 +5,7 @@
 // 关键：门禁在服务端 —— 所有写接口不论走哪个前端都先过 checkAdmin，
 // 前端登录只决定「能不能拿到输入框」，绝不承担鉴权职责。
 
-// build-tag: 2026-12-06 waveE blog-cms posts-sanitize
+// build-tag: 2026-12-06 waveE2 sitecheck-endpoint
 const MAX_IMAGE = 700000; // dataURL char cap, keeps request body < 1MiB
 const MAX_CONTENT_VALUE = 4000;
 
@@ -3484,6 +3484,26 @@ export default {
         if (!Number.isInteger(id) || id <= 0) return json({ error: 'invalid id' }, 400);
         await env.DB.prepare('DELETE FROM posts WHERE id=?').bind(id).run();
         return json({ ok: true });
+      }
+
+      // 波E：站点巡检结果存取（工作台巡检器 POST，驾驶舱部件 GET）
+      if (route === '/shop-admin/sitecheck' && method === 'POST') {
+        let body; try { body = await request.json(); } catch { return json({ error: 'invalid json' }, 400); }
+        const ok = body && body.ok ? 1 : 0;
+        const problems = Array.isArray(body && body.problems)
+          ? body.problems.map(p => String(p).slice(0, 200)).slice(0, 30) : [];
+        const stats = (body && body.stats && typeof body.stats === 'object') ? body.stats : {};
+        const rec = { ok, problems, stats, at: String(body.at || '').slice(0, 32) };
+        await env.DB.prepare(
+          "INSERT INTO settings (key, value) VALUES ('site_check_last', ?) " +
+          "ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+        ).bind(JSON.stringify(rec).slice(0, 20000)).run();
+        return json({ ok: true });
+      }
+      if (route === '/shop-admin/sitecheck' && method === 'GET') {
+        const r = await env.DB.prepare("SELECT value FROM settings WHERE key='site_check_last'").first();
+        let rec = null; try { rec = r ? JSON.parse(r.value) : null; } catch (e) { rec = null; }
+        return json({ ok: true, check: rec });
       }
 
       // 后台开号（批发老客户用）：管理员直接建账户并指定档位，不走公开注册。
