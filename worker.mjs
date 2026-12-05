@@ -5,7 +5,7 @@
 // 关键：门禁在服务端 —— 所有写接口不论走哪个前端都先过 checkAdmin，
 // 前端登录只决定「能不能拿到输入框」，绝不承担鉴权职责。
 
-// build-tag: 2026-12-06 waveD product-ops gallery pdp-availability
+// build-tag: 2026-12-06 waveD2 ops-agg-fix gallery
 const MAX_IMAGE = 700000; // dataURL char cap, keeps request body < 1MiB
 const MAX_CONTENT_VALUE = 4000;
 
@@ -2345,12 +2345,14 @@ export default {
         for (const card of byKey.values()) {
           card.variants.forEach(v => { v.label = v.name || v.sku || ''; });
           card.variant_count = card.variants.length;
-          // 波D-1 卡级运营聚合：MOQ 取各花色最大值（保证任一花色都够量）；
-          // 全部花色 stock=0 → 整卡售罄；任一花色不管库存(-1) → 卡不管库存
-          card.moq = Math.max(0, ...card.variants.map(v => v.moq || 0));
-          const sts = card.variants.map(v => v.stock);
+          // 波D-1 卡级运营聚合：
+          //   moq   = 各花色最大值（保证任一花色起订量都够）
+          //   stock = 任一花色不管库存(-1) → 卡不管库存(-1)；否则取所有花色最大值（可购上限）
+          //   sold_out = 仅当每个花色都显式 stock=0（都设了且都售罄）
+          const sts = card.variants.map(v => Number.isInteger(v.stock) ? v.stock : -1);
+          card.moq = Math.max(0, ...card.variants.map(v => Number(v.moq) || 0));
+          card.sold_out = sts.length > 0 && sts.every(s => s === 0);
           card.stock = sts.some(s => s === -1) ? -1 : Math.max(...sts);
-          card.sold_out = sts.every(s => s === 0);
           const avail = sts.filter(s => s > 0);
           if (avail.length && !card.sold_out) card.low_stock = Math.min(...avail);
         }
