@@ -5,7 +5,7 @@
 // 关键：门禁在服务端 —— 所有写接口不论走哪个前端都先过 checkAdmin，
 // 前端登录只决定「能不能拿到输入框」，绝不承担鉴权职责。
 
-// build-tag: 2026-12-06 waveA dash-config-todo + ga4-analytics + stats
+// build-tag: 2026-12-06 waveB ship-tracking order-events email-templates
 const MAX_IMAGE = 700000; // dataURL char cap, keeps request body < 1MiB
 const MAX_CONTENT_VALUE = 4000;
 
@@ -936,6 +936,30 @@ const ORDERS_SCHEMA = `CREATE TABLE IF NOT EXISTS orders (
   updated_at TEXT DEFAULT (datetime('now'))
 )`;
 
+// 2026-12-06 波B：发货信息补列（ALTER 只允许常量默认值）
+const ORDERS_DDL = [
+  "ALTER TABLE orders ADD COLUMN ship_carrier TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE orders ADD COLUMN ship_tracking TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE orders ADD COLUMN shipped_at TEXT DEFAULT ''"
+];
+// 订单状态时间线：谁/何时/从什么到什么/备注（管理端展示 + 审计友好）
+const ORDER_EVENTS_SCHEMA = `CREATE TABLE IF NOT EXISTS order_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  num TEXT NOT NULL,
+  from_status TEXT NOT NULL DEFAULT '',
+  to_status TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  actor TEXT NOT NULL DEFAULT 'admin',
+  created_at TEXT DEFAULT (datetime('now'))
+)`;
+async function logOrderEvent(env, num, fromS, toS, note, actor) {
+  try {
+    await env.DB.prepare('INSERT INTO order_events (num, from_status, to_status, note, actor) VALUES (?,?,?,?,?)')
+      .bind(String(num || '').slice(0, 40), String(fromS || '').slice(0, 30), String(toS || '').slice(0, 30),
+        String(note || '').slice(0, 300), String(actor || 'admin').slice(0, 20)).run();
+  } catch (e) { /* 事件表失败绝不影响订单主流程 */ }
+}
+
 // 订单状态机：管理端可推进；客户端只能撤销未付款单。
 const ORDER_STATUSES = ['pending_payment', 'awaiting_confirmation', 'paid',
                         'processing', 'shipped', 'delivered', 'cancelled', 'refunded'];
@@ -947,11 +971,12 @@ async function ensureShop(env) {
   await env.DB.batch([
     env.DB.prepare(CUSTOMERS_SCHEMA),
     env.DB.prepare(SESSIONS_SCHEMA),
-    env.DB.prepare(ORDERS_SCHEMA)
+    env.DB.prepare(ORDERS_SCHEMA),
+    env.DB.prepare(ORDER_EVENTS_SCHEMA)
   ]);
   // 老库补列：逐条跑，已存在会抛错，吞掉即可（列已在 = 目标状态已达成）。
   // 不能塞进上面的 batch：batch 是原子的，一条 ALTER 失败会连带 CREATE 一起回滚。
-  for (const sql of CUSTOMERS_DDL) {
+  for (const sql of CUSTOMERS_DDL.concat(ORDERS_DDL)) {
     try { await env.DB.prepare(sql).run(); } catch (e) { /* 列已存在 */ }
   }
   shopReady = true;
@@ -1097,6 +1122,8 @@ function orderRow(o) {
     subtotal: money(o.subtotal_cents), total: money(o.total_cents),
     items, ship_name: o.ship_name, ship_phone: o.ship_phone,
     ship_country: o.ship_country, ship_address: o.ship_address,
+    ship_carrier: o.ship_carrier || '', ship_tracking: o.ship_tracking || '',
+    shipped_at: o.shipped_at || '',
     note: o.note || '', receipt: o.receipt || '',
     created_at: o.created_at, updated_at: o.updated_at
   };
@@ -1196,6 +1223,7 @@ async function createOrder(env, customerId, body, tier) {
   ).bind(num, customerId, payMethod, subtotal, subtotal,
          JSON.stringify(snapshot), shipName, shipPhone, shipCountry, shipAddress, note).run();
   const row = await env.DB.prepare('SELECT * FROM orders WHERE num=?').bind(num).first();
+  await logOrderEvent(env, num, '', 'pending_payment', 'order created', 'customer');
   return { order: row };
 }
 
@@ -1207,18 +1235,41 @@ async function notifyOrder(env, order, customerEmail, isNew) {
   const lines = summary.items.map(it =>
     '<tr><td>' + escHtml(it.sku || String(it.id)) + '</td><td>' + escHtml(it.name) +
     '</td><td>' + it.qty + '</td><td>$' + money(it.price_cents) + '</td></tr>').join('');
-  const html = '<div style="font-family:sans-serif;max-width:560px">' +
-    '<h2>LUNMONT ' + (isNew ? '订单确认 Order Confirmed' : '订单更新 Order Update') + '</h2>' +
-    '<p>订单号 / Order No.: <b>' + escHtml(summary.num) + '</b></p>' +
-    '<p>状态 / Status: <b>' + escHtml(summary.status) + '</b></p>' +
-    '<table border="1" cellspacing="0" cellpadding="6" style="border-collapse:collapse;font-size:13px">' +
-    '<tr><td>SKU</td><td>Product</td><td>Qty</td><td>Unit</td></tr>' + lines + '</table>' +
-    '<p><b>Total: $' + summary.total + ' ' + escHtml(summary.currency) + '</b>（运费另议）</p>' +
-    '<p>收货：' + escHtml(summary.ship_name) + ' ' + escHtml(summary.ship_phone) +
-    '<br>' + escHtml(summary.ship_address) + ' ' + escHtml(summary.ship_country) + '</p>' +
-    '</div>';
+  // 波B-3：模板化。settings.tpl_new / tpl_update / tpl_ship 存在则用模板渲染
+  // （变量 {num} {name} {status} {total} {carrier} {tracking} {tracklink} {items_html}），
+  // 换行转 <br>；不存在则用内置英文+中文混排模板。
+  const tplKey = summary.ship_tracking ? 'tpl_ship' : (isNew ? 'tpl_new' : 'tpl_update');
+  let tpl = '';
+  try { tpl = String(await readSetting(env, tplKey) || ''); } catch (e) { tpl = ''; }
+  let html;
+  if (tpl) {
+    const vars = {
+      num: summary.num, name: (rows && rows.name) || summary.ship_name || 'there',
+      status: summary.status, total: '$' + summary.total,
+      carrier: summary.ship_carrier, tracking: summary.ship_tracking,
+      tracklink: summary.ship_tracking ? ('https://t.17track.net/zh-cn/#nums=' + encodeURIComponent(summary.ship_tracking)) : '',
+      items_html: '<table border="1" cellspacing="0" cellpadding="6" style="border-collapse:collapse;font-size:13px"><tr><td>SKU</td><td>Product</td><td>Qty</td><td>Unit</td></tr>' + lines + '</table>'
+    };
+    let body = tpl.replace(/\{(\w+)\}/g, (m0, k) => (k in vars ? escHtml(String(vars[k])) : m0))
+      .replace(/\r?\n/g, '<br>');
+    html = '<div style="font-family:sans-serif;max-width:560px">' + body + '</div>';
+  } else {
+    html = '<div style="font-family:sans-serif;max-width:560px">' +
+      '<h2>LUNMONT ' + (isNew ? '订单确认 Order Confirmed' : '订单更新 Order Update') + '</h2>' +
+      '<p>订单号 / Order No.: <b>' + escHtml(summary.num) + '</b></p>' +
+      '<p>状态 / Status: <b>' + escHtml(summary.status) + '</b></p>' +
+      (summary.ship_tracking ? ('<p>Carrier: <b>' + escHtml(summary.ship_carrier || '') + '</b> · Tracking: <b>' + escHtml(summary.ship_tracking) + '</b><br>' +
+        '<a href="https://t.17track.net/zh-cn/#nums=' + encodeURIComponent(summary.ship_tracking) + '">Track your parcel 物流跟踪</a></p>') : '') +
+      '<table border="1" cellspacing="0" cellpadding="6" style="border-collapse:collapse;font-size:13px">' +
+      '<tr><td>SKU</td><td>Product</td><td>Qty</td><td>Unit</td></tr>' + lines + '</table>' +
+      '<p><b>Total: $' + summary.total + ' ' + escHtml(summary.currency) + '</b>（运费另议）</p>' +
+      '<p>收货：' + escHtml(summary.ship_name) + ' ' + escHtml(summary.ship_phone) +
+      '<br>' + escHtml(summary.ship_address) + ' ' + escHtml(summary.ship_country) + '</p>' +
+      '</div>';
+  }
   const adminEmail = await readSetting(env, 'shop_notify_email');
-  const r1 = cEmail ? await sendMailSafe(env, cEmail, 'LUNMONT order ' + summary.num, html) : 'none';
+  const subj = summary.ship_tracking ? ('Your LUNMONT order ' + summary.num + ' has shipped') : ('LUNMONT order ' + summary.num);
+  const r1 = cEmail ? await sendMailSafe(env, cEmail, subj, html) : 'none';
   const r2 = adminEmail ? await sendMailSafe(env, adminEmail, '[新订单] ' + summary.num + ' $' + summary.total, html) : 'none';
   return { customer: r1, admin: r2 };
 }
@@ -2434,6 +2485,7 @@ export default {
           return json({ error: 'cannot cancel a ' + o.status + ' order' }, 409);
         await env.DB.prepare("UPDATE orders SET status='cancelled', updated_at=datetime('now') WHERE num=?")
           .bind(num).run();
+        await logOrderEvent(env, num, o.status, 'cancelled', 'customer cancelled', 'customer');
         return json({ ok: true });
       }
 
@@ -2450,6 +2502,7 @@ export default {
         await env.DB.prepare(
           "UPDATE orders SET status='awaiting_confirmation', receipt=?, updated_at=datetime('now') WHERE num=?"
         ).bind(receipt, num).run();
+        await logOrderEvent(env, num, o.status, 'awaiting_confirmation', 'customer uploaded receipt', 'customer');
         const adminEmail = await readSetting(env, 'shop_notify_email');
         if (adminEmail) await sendMailSafe(env, adminEmail, '[汇款回执] ' + num, escHtml(receipt));
         return json({ ok: true });
@@ -2526,11 +2579,13 @@ export default {
         if (!(got > 0) || Math.abs(got * 100 - Number(o.total_cents)) > 1) {
           await env.DB.prepare("UPDATE orders SET status='awaiting_confirmation', pay_ref=?, updated_at=datetime('now') WHERE num=?")
             .bind(ppId, num).run();
+          await logOrderEvent(env, num, o.status, 'awaiting_confirmation', 'paypal amount mismatch held', 'paypal');
           return json({ error: 'amount mismatch — held for manual check', detail: got + ' vs ' + money(o.total_cents) }, 409);
         }
         await env.DB.prepare(
           "UPDATE orders SET status='paid', pay_method='paypal', pay_ref=?, updated_at=datetime('now') WHERE num=?"
         ).bind(ppId, num).run();
+        await logOrderEvent(env, num, o.status, 'paid', 'paypal captured ' + ppId, 'paypal');
         const fresh = await env.DB.prepare('SELECT * FROM orders WHERE num=?').bind(num).first();
         await notifyOrder(env, fresh, cust.email, false);
         return json({ ok: true, order: orderRow(fresh) });
@@ -2580,6 +2635,14 @@ export default {
         // P0-5 埋点/验证配置（非敏感，GET 原样回显方便核对）
         if (body && Object.prototype.hasOwnProperty.call(body, 'ga4_id')) set('ga4_id', body.ga4_id);
         if (body && Object.prototype.hasOwnProperty.call(body, 'gsc_verify')) set('gsc_verify', body.gsc_verify);
+        // 波B-3 邮件模板（tpl_new / tpl_update / tpl_ship，非敏感，回显供编辑）
+        for (const tk of ['tpl_new', 'tpl_update', 'tpl_ship']) {
+          if (body && Object.prototype.hasOwnProperty.call(body, tk)) {
+            stmts.push(env.DB.prepare(
+              "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+            ).bind(tk, String(body[tk] || '').slice(0, 2000)));
+          }
+        }
         if (stmts.length) await env.DB.batch(stmts);
         // 只回布尔状态，绝不把密钥回传前端
         const has = async k => !!(await readSetting(env, k));
@@ -2589,7 +2652,10 @@ export default {
                       shop_notify_email: await has('shop_notify_email'),
                       shop_from_email: await has('shop_from_email'),
                       ga4_id: String(await readSetting(env, 'ga4_id') || ''),
-                      gsc_verify: String(await readSetting(env, 'gsc_verify') || '') });
+                      gsc_verify: String(await readSetting(env, 'gsc_verify') || ''),
+                      tpl_new: String(await readSetting(env, 'tpl_new') || ''),
+                      tpl_update: String(await readSetting(env, 'tpl_update') || ''),
+                      tpl_ship: String(await readSetting(env, 'tpl_ship') || '') });
       }
       if (route === '/shop-admin/settings' && method === 'GET') {
         const has = async k => !!(await readSetting(env, k));
@@ -2599,7 +2665,10 @@ export default {
                       shop_notify_email: await has('shop_notify_email'),
                       shop_from_email: await has('shop_from_email'),
                       ga4_id: String(await readSetting(env, 'ga4_id') || ''),
-                      gsc_verify: String(await readSetting(env, 'gsc_verify') || '') });
+                      gsc_verify: String(await readSetting(env, 'gsc_verify') || ''),
+                      tpl_new: String(await readSetting(env, 'tpl_new') || ''),
+                      tpl_update: String(await readSetting(env, 'tpl_update') || ''),
+                      tpl_ship: String(await readSetting(env, 'tpl_ship') || '') });
       }
 
       // 订单列表（管理视角，带客户信息；status / q 过滤）
@@ -2782,8 +2851,40 @@ export default {
         await env.DB.prepare("UPDATE orders SET status=?, updated_at=datetime('now') WHERE num=?")
           .bind(status, num).run();
         const fresh = await env.DB.prepare('SELECT * FROM orders WHERE num=?').bind(num).first();
+        await logOrderEvent(env, num, o.status, status, String((body && body.note) || '').slice(0, 300), 'admin');
         if (['paid', 'shipped', 'cancelled', 'refunded'].indexOf(status) >= 0) await notifyOrder(env, fresh, '', false);
         return json({ ok: true, order: orderRow(fresh) });
+      }
+
+      // 波B-1：发货（填承运商+单号 → shipped + 自动邮件带 17track 链接）
+      if (route === '/shop-admin/orders/ship' && method === 'POST') {
+        let body; try { body = await request.json(); } catch { return json({ error: 'invalid json' }, 400); }
+        const num = String((body && body.num) || '').slice(0, 40);
+        const carrier = String((body && body.carrier) || '').trim().slice(0, 60);
+        const tracking = String((body && body.tracking) || '').trim().slice(0, 80);
+        if (!tracking) return json({ error: 'tracking required' }, 400);
+        const o = await env.DB.prepare('SELECT * FROM orders WHERE num=?').bind(num).first();
+        if (!o) return json({ error: 'not found' }, 404);
+        if (['pending_payment', 'cancelled', 'refunded'].indexOf(o.status) >= 0)
+          return json({ error: 'cannot ship order in status ' + o.status }, 409);
+        await env.DB.prepare(
+          "UPDATE orders SET status='shipped', ship_carrier=?, ship_tracking=?, " +
+          "shipped_at=datetime('now'), updated_at=datetime('now') WHERE num=?")
+          .bind(carrier, tracking, num).run();
+        const fresh = await env.DB.prepare('SELECT * FROM orders WHERE num=?').bind(num).first();
+        await logOrderEvent(env, num, o.status, 'shipped', (carrier ? carrier + ' ' : '') + tracking, 'admin');
+        await notifyOrder(env, fresh, '', false);
+        return json({ ok: true, order: orderRow(fresh) });
+      }
+
+      // 波B-2：订单事件时间线
+      if (route === '/shop-admin/order-events' && method === 'GET') {
+        const num = String((url.searchParams.get('num') || '')).slice(0, 40);
+        if (!num) return json({ error: 'num required' }, 400);
+        const r = await env.DB.prepare(
+          'SELECT from_status, to_status, note, actor, created_at FROM order_events WHERE num=? ORDER BY id'
+        ).bind(num).all();
+        return json({ events: r.results || [] });
       }
 
       // 汇款单标记已收款（人工核对到账后一键 paid）
@@ -2797,6 +2898,7 @@ export default {
         await env.DB.prepare(
           "UPDATE orders SET status='paid', pay_method=CASE WHEN pay_method='' THEN 'wire' ELSE pay_method END, " +
           "pay_ref=?, updated_at=datetime('now') WHERE num=?").bind(payRef, num).run();
+        await logOrderEvent(env, num, o.status, 'paid', 'wire confirmed: ' + payRef, 'admin');
         const fresh = await env.DB.prepare('SELECT * FROM orders WHERE num=?').bind(num).first();
         await notifyOrder(env, fresh, '', false);
         return json({ ok: true, order: orderRow(fresh) });
