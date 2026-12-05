@@ -5,7 +5,7 @@
 // 关键：门禁在服务端 —— 所有写接口不论走哪个前端都先过 checkAdmin，
 // 前端登录只决定「能不能拿到输入框」，绝不承担鉴权职责。
 
-// build-tag: 2026-12-04 all-pages-es-autosync i18n-16lang
+// build-tag: 2026-12-05 safe-partial-update admin-login-throttle key-rotation
 const MAX_IMAGE = 700000; // dataURL char cap, keeps request body < 1MiB
 const MAX_CONTENT_VALUE = 4000;
 
@@ -631,6 +631,13 @@ function cleanColor(v) {
   const s = String(v || '').trim();
   return HEX_RE.test(s) ? s.toLowerCase() : '';
 }
+// present(body, key)：字段「缺省」与「显式清空」必须区分。
+// 2026-12-05 修复：旧口径 body.x || '' 让任何省略字段的调用（首页 admin 只传
+// name/category/image 上传、第三方脚本、未来新增入口）在命中已有行时把
+// sku/变体/四维/price 整列清零——数据删除型 bug，且发布链只有批发价走
+// /products/prices 单独写（price_wholesale 不在 batch 列里），清零后无法自愈。
+// 新口径：body 里没这个键 = 不改（沿用库内现值）；显式传空串 = 清空。
+function hasField(body, key) { return !!body && Object.prototype.hasOwnProperty.call(body, key); }
 function cleanProduct(body) {
   const name = String((body && body.name) || '').trim().slice(0, 120);
   const category = String((body && body.category) || '').trim().slice(0, 60);
@@ -656,8 +663,40 @@ function cleanProduct(body) {
   if (!image.startsWith('data:image/') && !/^https?:\/\//.test(image))
     return { error: 'image must be data URL or http(s) URL', status: 400 };
   if (image.length > MAX_IMAGE) return { error: 'image too large', status: 413 };
+  // 可选字段缺省登记：命中已有行时这些字段沿用库内现值（见 mergeAbsent）
+  const absent = [];
+  for (const k of ['sku', 'parent_sku', 'color', 'color2', 'pattern',
+                   'material', 'size_type', 'styles', 'family', 'price']) {
+    if (!hasField(body, k)) absent.push(k);
+  }
   return { name, category, image, sku, ukey: productKey({ sku, name, category }),
-           parent_sku, color, color2, pattern, material, size_type, styles, family, price };
+           parent_sku, color, color2, pattern, material, size_type, styles, family, price,
+           _absent: absent };
+}
+
+// 把「请求里没带的字段」回填成库内现值，并按合并后的 sku 重算 ukey。
+// 只在命中已有行时调用；新建行缺省字段仍按空/0 落库（语义不变）。
+function mergeAbsent(it, ex) {
+  if (!ex || !it._absent || !it._absent.length) return it;
+  const out = Object.assign({}, it);
+  for (const k of it._absent) {
+    if (k === 'sku') out.sku = String(ex.sku || '').trim().slice(0, 80);
+    else if (k === 'parent_sku') out.parent_sku = String(ex.parent_sku || '').trim().slice(0, 80);
+    else if (k === 'color' || k === 'color2') out[k] = cleanColor(ex[k]);
+    else if (k === 'pattern') out.pattern = Number(ex.pattern || 0) === 1 ? 1 : 0;
+    else if (k === 'material') out.material = String(ex.material || '').slice(0, 24);
+    else if (k === 'size_type') out.size_type = String(ex.size_type || '').slice(0, 12);
+    else if (k === 'styles') out.styles = String(ex.styles || '').slice(0, 180);
+    else if (k === 'family') out.family = String(ex.family || '').slice(0, 16);
+    else if (k === 'price') {
+      const n = Number(ex.price || 0);
+      out.price = (isFinite(n) && n > 0) ? Math.min(Math.round(n * 100) / 100, 1000000) : 0;
+    }
+  }
+  if (out.color2 === '' ) out.color2 = out.color;
+  out.ukey = productKey({ sku: out.sku, name: out.name, category: out.category });
+  delete out._absent;
+  return out;
 }
 
 // 批量幂等写入：一次读全表判重 + 一次 DB.batch 提交，2 个往返搞定任意条数。
@@ -679,15 +718,22 @@ async function upsertMany(env, items) {
     (ex.material || '') === (it.material || '') && (ex.size_type || '') === (it.size_type || '') &&
     (ex.styles || '') === (it.styles || '') && (ex.family || '') === (it.family || '') &&
     Number(ex.price || 0) === Number(it.price || 0);
-  for (const it of items) {
-    let ex = cur.get(it.ukey);
+  for (let item0 of items) {
+    let ex = cur.get(item0.ukey);
     let adoptFrom = null;
-    if (!ex && it.ukey.indexOf('sku:') === 0) {
-      for (const lk of adoptKeys(it)) {
-        if (lk === it.ukey) continue;
+    if (!ex && item0.ukey.indexOf('sku:') === 0) {
+      for (const lk of adoptKeys(item0)) {
+        if (lk === item0.ukey) continue;
         const old = cur.get(lk);
         if (old) { ex = old; adoptFrom = lk; break; }
       }
+    }
+    // 命中已有行：请求缺省的字段沿用库内现值，绝不清零（mergeAbsent 可能重算 ukey）
+    const it = ex ? mergeAbsent(item0, ex) : item0;
+    if (it !== item0) {
+      const re = cur.get(it.ukey);
+      if (re && re !== ex) { unchanged++; continue; }  // 合并后撞了别的行：跳过，绝不覆盖
+      ex = cur.get(it.ukey) || ex;
     }
     if (!ex) {
       created++;
@@ -754,6 +800,7 @@ async function upsertProduct(env, item) {
       if (old) { ex = old; adopted = true; break; }
     }
   }
+  if (ex) item = mergeAbsent(item, ex);
   if (ex) {
     const changed = ex.name !== item.name || (ex.category || '') !== item.category ||
       ex.image !== item.image || (ex.sku || '') !== item.sku || ex.ukey !== item.ukey ||
@@ -1708,7 +1755,7 @@ async function renderSitemap(env) {
   const cats = [];
   const seenCat = new Set();
   for (const k of Object.keys(CATEGORY_I18N)) { cats.push('/c/' + CATEGORY_I18N[k].slug + '/'); seenCat.add(CATEGORY_I18N[k].slug); }
-  const rows = await env.DB.prepare('SELECT id, sku, name, category FROM products ORDER BY id DESC LIMIT 1000').all();
+  const rows = await env.DB.prepare('SELECT id, sku, name, category FROM products ORDER BY id DESC LIMIT 5000').all();
   // 库内实际出现但未登记的类目也进 sitemap（与 renderCategoryPage 反查放开同口径）
   for (const p of (rows.results || [])) {
     const c = String(p.category || '').trim();
@@ -1898,9 +1945,17 @@ export default {
     if (route === '/admin/login' && method === 'POST') {
       let body;
       try { body = await request.json(); } catch { return json({ error: 'invalid json' }, 400); }
+      // 2026-12-05 安全修复：管理登录口此前完全无限速 —— 密钥一旦偏弱即可被脚本
+      // 无限爆破（客户登录口反而有 12 次/15min 限速）。复用同一套限速器。
+      const ip = (request.headers.get('CF-Connecting-IP') || '').slice(0, 64);
+      if (loginThrottle(ip, 'admin')) return json({ error: 'too many attempts, wait 15 min' }, 429);
       // 复用同一把内部密钥做比对（probe = 伪造一个只带 X-Admin-Key 的请求）
       const probe = new Request(request.url, { headers: { 'X-Admin-Key': String((body && body.key) || '') } });
-      if (!(await checkAdmin(env, probe))) return json({ error: 'unauthorized' }, 401);
+      if (!(await checkAdmin(env, probe))) {
+        loginFailRecord(ip, 'admin');
+        return json({ error: 'unauthorized' }, 401);
+      }
+      loginFails.delete(ip + '|admin');
       // 顺带回是否还是出厂密钥：前端登录后提示「该换密钥了」，但绝不回密钥本身
       let weak = false;
       try {
@@ -1908,6 +1963,28 @@ export default {
         weak = !!r && r.value === 'lunmont2026';
       } catch (e) { weak = false; }
       return json({ ok: true, weakDefaultKey: weak });
+    }
+
+    // 2026-12-05 管理密钥更换接口：旧密钥过门禁（X-Admin-Key）+ 新密钥 12-128 位。
+    // 此前换密钥只能进 CF 控制台手改 D1（用户没有自动化 Token，见长期备忘），
+    // 导致密钥轮换事实上从不发生。写成功后前端需同步 sessionStorage 并重登录。
+    if (route === '/admin/key' && method === 'POST') {
+      if (!(await checkAdmin(env, request))) return json({ error: 'unauthorized' }, 401);
+      let body;
+      try { body = await request.json(); } catch { return json({ error: 'invalid json' }, 400); }
+      const nk = String((body && body.newKey) || '').trim();
+      if (nk.length < 12 || nk.length > 128 || /\s/.test(nk))
+        return json({ error: 'new key must be 12-128 chars, no spaces' }, 400);
+      try {
+        await env.DB.prepare(SETTINGS_SCHEMA).run();
+        await env.DB.prepare(
+          "INSERT INTO settings (key, value) VALUES ('admin_key', ?) " +
+          'ON CONFLICT(key) DO UPDATE SET value=excluded.value'
+        ).bind(nk).run();
+        return json({ ok: true, hint: '请立即用新密钥重新登录，并更新工作站 .platform_keys.json::siteAdminKey' });
+      } catch (e) {
+        return json({ error: 'key change failed', detail: String(e && e.message || e).slice(0, 120) }, 500);
+      }
     }
 
     if (route === '/products' && method === 'GET') {
