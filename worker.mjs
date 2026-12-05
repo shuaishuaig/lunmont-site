@@ -5,7 +5,7 @@
 // 关键：门禁在服务端 —— 所有写接口不论走哪个前端都先过 checkAdmin，
 // 前端登录只决定「能不能拿到输入框」，绝不承担鉴权职责。
 
-// build-tag: 2026-12-06 ga4-gsc-analytics + shop-admin-stats + mergeAbsent
+// build-tag: 2026-12-06 waveA dash-config-todo + ga4-analytics + stats
 const MAX_IMAGE = 700000; // dataURL char cap, keeps request body < 1MiB
 const MAX_CONTENT_VALUE = 4000;
 
@@ -2692,6 +2692,79 @@ export default {
           by_country: (byCountry.results || []).map(r => ({ country: r.country, orders: r.n, revenue: money(r.cents) })),
           by_pay: (byPay.results || []).map(r => ({ method: r.m, n: r.n })),
           top_sku: topSku
+        });
+      }
+
+      // 管理驾驶舱（2026-12-06 波A）：看板布局 + KPI 目标值，存 settings.admin_dash。
+      // 结构 { layout:[{id,w,hidden}], goals:{revenue,orders,inquiry} }；前端注册制渲染，
+      // worker 只做持久化与结构校验（白名单字段，防注入任意 JSON）。
+      if (route === '/shop-admin/dash' && method === 'GET') {
+        let dash = {};
+        try { dash = JSON.parse(await readSetting(env, 'admin_dash') || '{}') || {}; } catch (e) { dash = {}; }
+        return json({ ok: true, dash: dash });
+      }
+      if (route === '/shop-admin/dash' && method === 'POST') {
+        let body; try { body = await request.json(); } catch { return json({ error: 'invalid json' }, 400); }
+        const out = { v: 1 };
+        if (Array.isArray(body.layout)) {
+          out.layout = body.layout.slice(0, 40).map(x => ({
+            id: String((x && x.id) || '').slice(0, 40).replace(/[^a-z0-9_-]/gi, ''),
+            w: [4, 6, 8, 12].indexOf(Number(x && x.w)) >= 0 ? Number(x.w) : 6,
+            hidden: !!(x && x.hidden)
+          })).filter(x => x.id);
+        }
+        if (body.goals && typeof body.goals === 'object') {
+          const n = v => { const f = Number(v); return Number.isFinite(f) && f >= 0 && f < 1e9 ? Math.round(f * 100) / 100 : 0; };
+          out.goals = { revenue: n(body.goals.revenue), orders: n(body.goals.orders), inquiry: n(body.goals.inquiry) };
+        }
+        await env.DB.prepare(
+          "INSERT INTO settings (key, value) VALUES ('admin_dash', ?) " +
+          "ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+        ).bind(JSON.stringify(out)).run();
+        return json({ ok: true });
+      }
+
+      // 待办聚合（波A）：开店一眼看有什么要处理；各计数带跳转锚点由前端映射。
+      if (route === '/shop-admin/todo' && method === 'GET') {
+        let orders = null, inq = null;
+        try {
+          const o = await env.DB.prepare(
+            "SELECT status, COUNT(*) AS n FROM orders GROUP BY status"
+          ).all();
+          orders = {};
+          for (const r of (o.results || [])) orders[r.status] = r.n;
+        } catch (e) { orders = {}; }
+        try {
+          const s = await env.DB.prepare(
+            "SELECT COALESCE(status,'new') AS st, COUNT(*) AS n FROM inquiries GROUP BY st"
+          ).all();
+          inq = {};
+          for (const r of (s.results || [])) inq[r.st] = r.n;
+        } catch (e) { inq = {}; }
+        let prod = { total: 0, unpriced: 0, seoMissing: 0 };
+        try {
+          const p = await env.DB.prepare(
+            "SELECT COUNT(*) AS n, SUM(CASE WHEN price IS NULL OR price<=0 THEN 1 ELSE 0 END) AS unp FROM products"
+          ).first();
+          prod.total = (p && p.n) || 0;
+          prod.unpriced = (p && p.unp) || 0;
+          const seoN = await env.DB.prepare('SELECT COUNT(DISTINCT sku) AS n FROM product_seo').first();
+          const skuN = await env.DB.prepare('SELECT COUNT(DISTINCT sku) AS n FROM products WHERE sku IS NOT NULL AND sku<>\'\'').first();
+          prod.seoMissing = Math.max(0, ((skuN && skuN.n) || 0) - ((seoN && seoN.n) || 0));
+        } catch (e) { /* 表缺/空库时保持 0 */ }
+        let ga4On = false;
+        try { ga4On = !!(await readSetting(env, 'ga4_id')); } catch (e) {}
+        return json({
+          ok: true,
+          orders: {
+            pending_payment: orders.pending_payment || 0,
+            awaiting_confirmation: orders.awaiting_confirmation || 0,
+            paid: orders.paid || 0, processing: orders.processing || 0,
+            shipped: orders.shipped || 0
+          },
+          inquiries: { new: inq.new || 0, replied: inq.replied || 0, archived: inq.archived || 0 },
+          products: prod,
+          analytics: { ga4: ga4On }
         });
       }
 
