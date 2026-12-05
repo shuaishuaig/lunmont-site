@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<!-- build-tag: 2026-12-04 i18n-16lang -->
+<!-- build-tag: 2026-12-05 rotate-key-safe-update -->
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Hair Clips & Hair Accessories Manufacturer | LUNMONT</title>
 <meta name="description" content="LUNMONT is a Yiwu hair clip and hair accessories manufacturer offering acetate clips, claw clips and custom wholesale orders with low MOQ. Request a quote today.">
@@ -3052,6 +3052,29 @@ function exitEditMode(){
   b.type='button'; b.className='ghost'; b.id='exitAdmin'; b.textContent='退出管理';
   bar.appendChild(b);
   b.onclick = exitEditMode;
+  // 2026-12-05 管理密钥轮换：旧密钥过 X-Admin-Key 门禁后换新密钥。
+  // 换完必须同步工作站 独立站栏/保险库的 siteAdminKey，否则工作站发布链会 401。
+  const kb = document.createElement('button');
+  kb.type='button'; kb.className='ghost'; kb.id='rotateKey'; kb.textContent='换密钥';
+  kb.title='更换管理密钥（新密钥 12-128 位、无空格）。换完记得同步工作站里的 siteAdminKey。';
+  bar.insertBefore(kb, b);
+  kb.onclick = async ()=>{
+    const nk = prompt('输入新管理密钥（12-128 位，不能含空格）：\n注意：换完后工作站「独立站」栏的 siteAdminKey 需要同步更新，否则自动发布会被拒。');
+    if(nk===null) return;
+    const v = nk.trim();
+    if(v.length<12 || v.length>128 || /\s/.test(v)){ alert('密钥不合要求：需 12-128 位且不含空格'); return; }
+    if(!confirm('确认更换管理密钥？旧密钥立即失效。\n（工作站 siteAdminKey 稍后要手动同步）')) return;
+    kb.disabled=true;
+    try{
+      const r = await api('/admin/key',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({newKey:v})});
+      const d = await r.json().catch(()=>({}));
+      if(r.ok && d.ok){
+        sessionStorage.setItem('lunmont_admin_key', v);
+        alert('密钥已更换 ✅ 当前会话已用新密钥。\n请到工作站「独立站」栏同步 siteAdminKey，另一台电脑也要同步。');
+      } else alert('更换失败：'+(d.error||r.status));
+    }catch(e){ alert('网络异常：'+String(e.message||e).slice(0,40)); }
+    finally{ kb.disabled=false; }
+  };
 })();
 
 /* 自动识别登录态：
