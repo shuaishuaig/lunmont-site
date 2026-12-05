@@ -5,7 +5,7 @@
 // 关键：门禁在服务端 —— 所有写接口不论走哪个前端都先过 checkAdmin，
 // 前端登录只决定「能不能拿到输入框」，绝不承担鉴权职责。
 
-// build-tag: 2026-12-06 shop-admin-stats dashboard + inquiries-status-note + mergeAbsent
+// build-tag: 2026-12-06 ga4-gsc-analytics + shop-admin-stats + mergeAbsent
 const MAX_IMAGE = 700000; // dataURL char cap, keeps request body < 1MiB
 const MAX_CONTENT_VALUE = 4000;
 
@@ -1062,6 +1062,32 @@ async function sendMailSafe(env, to, subject, html) {
 
 function money(cents) { return (Number(cents || 0) / 100).toFixed(2); }
 
+// ---- GA4 埋点 / Search Console 验证（2026-12-06 P0-5）----
+// 配置存 D1 settings：ga4_id（G-XXXXXXXXXX）、gsc_verify（google-site-verification 内容）。
+// 未配置时返回空串 = 零开销、零外部请求；60 秒进程内缓存，避免每页查库。
+let _gaCache = { head: '', ts: 0 };
+async function analyticsHead(env) {
+  const now = Date.now();
+  if (now - _gaCache.ts < 60000) return _gaCache.head;
+  let head = '';
+  try {
+    const gid = String(await readSetting(env, 'ga4_id') || '').trim();
+    const gsc = String(await readSetting(env, 'gsc_verify') || '').trim();
+    const parts = [];
+    if (gsc && /^[a-zA-Z0-9_-]{10,120}$/.test(gsc)) {
+      parts.push('<meta name="google-site-verification" content="' + escHtml(gsc) + '">');
+    }
+    if (gid && /^G-[A-Z0-9-]{4,44}$/.test(gid)) {
+      parts.push('<script async src="https://www.googletagmanager.com/gtag/js?id=' + escHtml(gid) + '"></script>');
+      parts.push('<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}' +
+        "gtag('js',new Date());gtag('config','" + gid.replace(/'/g, '') + "');</script>");
+    }
+    head = parts.join('\n');
+  } catch (e) { head = ''; }
+  _gaCache = { head: head, ts: now };
+  return head;
+}
+
 function orderRow(o) {
   let items = [];
   try { items = JSON.parse(o.items_json) || []; } catch (e) {}
@@ -1519,6 +1545,7 @@ function seoPageHead(title, desc, canonical, extraSchema, opts) {
     '<meta property="og:url" content="' + escHtml(canonical) + '">\n' +
     ogImg +
     '<meta name="twitter:card" content="summary_large_image">\n' +
+    (o.head || '') + '\n' +
     '<script type="application/ld+json">' + JSON.stringify(extraSchema) + '</script>\n' +
     '<style>' +
     '*{box-sizing:border-box}body{margin:0;background:#fffdf9;color:#0f0e0c;font:16px/1.7 "PingFang SC","Microsoft YaHei",system-ui,sans-serif}' +
@@ -1659,7 +1686,7 @@ async function renderProductPage(env, slug) {
     faqHtml + relatedHtml +
     '<a class="cta" href="/#contact">Request a Quote</a>' +
     '<a class="cta alt" href="/c/' + cat.slug + '/">More ' + escHtml(cat.en) + '</a>';
-  return new Response(seoPageHead(title, desc, canonical, schema, { ogImage: img || undefined, ogType: 'product' }) + body + seoPageFoot(), {
+  return new Response(seoPageHead(title, desc, canonical, schema, { ogImage: img || undefined, ogType: 'product', head: await analyticsHead(env) }) + body + seoPageFoot(), {
     status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=3600' }
   });
 }
@@ -1746,7 +1773,7 @@ async function renderCategoryPage(env, slug) {
     '<a class="cta alt" href="/#products">Browse &amp; filter all ' +
     escHtml(ci.en) + ' on our site</a>' +
     '<a class="cta" href="/#contact">Request a Quote</a>';
-  return new Response(seoPageHead(title, desc, canonical, schema, { ogImage: firstImg || undefined }) + body + seoPageFoot(), {
+  return new Response(seoPageHead(title, desc, canonical, schema, { ogImage: firstImg || undefined, head: await analyticsHead(env) }) + body + seoPageFoot(), {
     status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=1800' }
   });
 }
@@ -1894,6 +1921,13 @@ export default {
           if (STATIC_PAGE_HTML.test(path)) {
             try { html = injectCk(html, await ssrContentMap(env)); } catch (e) { /* 注入失败原样返回 */ }
           }
+          // 2026-12-06 P0-5：GA4 埋点 + GSC 验证 meta 注入（未配置=空串零开销）
+          try {
+            const ah = await analyticsHead(env);
+            if (ah && html.indexOf('googletagmanager.com/gtag') < 0 && html.indexOf('google-site-verification') < 0) {
+              html = html.replace(/<\/head>/i, ah + '</head>');
+            }
+          } catch (e) { /* 注入失败保持原样 */ }
           if (!html.includes('/i18n.js')) {
             const injected = html.replace('</body>', '<script src="/i18n.js?v=20261204a" defer></script></body>');
             return new Response(injected, { status: 200, headers: hHtml });
@@ -2543,6 +2577,9 @@ export default {
         }
         if (body && Object.prototype.hasOwnProperty.call(body, 'shop_notify_email')) set('shop_notify_email', body.shop_notify_email);
         if (body && Object.prototype.hasOwnProperty.call(body, 'shop_from_email')) set('shop_from_email', body.shop_from_email);
+        // P0-5 埋点/验证配置（非敏感，GET 原样回显方便核对）
+        if (body && Object.prototype.hasOwnProperty.call(body, 'ga4_id')) set('ga4_id', body.ga4_id);
+        if (body && Object.prototype.hasOwnProperty.call(body, 'gsc_verify')) set('gsc_verify', body.gsc_verify);
         if (stmts.length) await env.DB.batch(stmts);
         // 只回布尔状态，绝不把密钥回传前端
         const has = async k => !!(await readSetting(env, k));
@@ -2550,7 +2587,9 @@ export default {
                       paypal_secret: await has('paypal_secret'),
                       paypal_env: (await readSetting(env, 'paypal_env')) === 'live' ? 'live' : 'sandbox',
                       shop_notify_email: await has('shop_notify_email'),
-                      shop_from_email: await has('shop_from_email') });
+                      shop_from_email: await has('shop_from_email'),
+                      ga4_id: String(await readSetting(env, 'ga4_id') || ''),
+                      gsc_verify: String(await readSetting(env, 'gsc_verify') || '') });
       }
       if (route === '/shop-admin/settings' && method === 'GET') {
         const has = async k => !!(await readSetting(env, k));
@@ -2558,7 +2597,9 @@ export default {
                       paypal_secret: await has('paypal_secret'),
                       paypal_env: (await readSetting(env, 'paypal_env')) === 'live' ? 'live' : 'sandbox',
                       shop_notify_email: await has('shop_notify_email'),
-                      shop_from_email: await has('shop_from_email') });
+                      shop_from_email: await has('shop_from_email'),
+                      ga4_id: String(await readSetting(env, 'ga4_id') || ''),
+                      gsc_verify: String(await readSetting(env, 'gsc_verify') || '') });
       }
 
       // 订单列表（管理视角，带客户信息；status / q 过滤）
