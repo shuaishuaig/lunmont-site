@@ -5,7 +5,7 @@
 // 关键：门禁在服务端 —— 所有写接口不论走哪个前端都先过 checkAdmin，
 // 前端登录只决定「能不能拿到输入框」，绝不承担鉴权职责。
 
-// build-tag: 2026-12-06 waveE2 sitecheck-endpoint
+// build-tag: 2026-12-06 waveF admin-audit
 const MAX_IMAGE = 700000; // dataURL char cap, keeps request body < 1MiB
 const MAX_CONTENT_VALUE = 4000;
 
@@ -1023,6 +1023,24 @@ const POSTS_SCHEMA = `CREATE TABLE IF NOT EXISTS posts (
   updated_at TEXT DEFAULT (datetime('now'))
 )`;
 
+// 波F：后台操作审计。只记「改变了线上状态」的写操作，一行动作+目标+摘要。
+// 审计是尽力而为的旁路：写失败绝不影响业务操作本身（auditLog 吞异常）。
+const ADMIN_AUDIT_SCHEMA = `CREATE TABLE IF NOT EXISTS admin_audit (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  action TEXT NOT NULL,
+  target TEXT DEFAULT '',
+  detail TEXT DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now'))
+)`;
+
+async function auditLog(env, action, target, detail) {
+  try {
+    await env.DB.prepare('INSERT INTO admin_audit (action, target, detail) VALUES (?, ?, ?)')
+      .bind(String(action || '').slice(0, 40), String(target || '').slice(0, 120),
+            String(detail || '').slice(0, 400)).run();
+  } catch (e) { /* 审计失败不阻断业务 */ }
+}
+
 // 博客正文白名单净化（无 DOM 库，纯正则）：只放行常见排版标签 + 安全属性，
 // 其余整个标签剥掉。绝不允许 script/style/事件属性/javascript: URL。
 function sanitizePostHtml(raw) {
@@ -1091,7 +1109,8 @@ async function ensureShop(env) {
     env.DB.prepare(CUSTOMER_PRICES_SCHEMA),
     env.DB.prepare(PRODUCT_OPS_SCHEMA),
     env.DB.prepare(PRODUCT_GALLERY_SCHEMA),
-    env.DB.prepare(POSTS_SCHEMA)
+    env.DB.prepare(POSTS_SCHEMA),
+    env.DB.prepare(ADMIN_AUDIT_SCHEMA)
   ]);
   // 老库补列：逐条跑，已存在会抛错，吞掉即可（列已在 = 目标状态已达成）。
   // 不能塞进上面的 batch：batch 是原子的，一条 ALTER 失败会连带 CREATE 一起回滚。
@@ -2961,6 +2980,7 @@ export default {
           "INSERT INTO settings (key, value) VALUES ('shop_wire_config', ?) " +
           "ON CONFLICT(key) DO UPDATE SET value=excluded.value"
         ).bind(JSON.stringify(w)).run();
+        await auditLog(env, 'wire-config', w.enabled ? 'on' : 'off', (w.bank_name + ' ' + w.account_no).trim().slice(0, 100));
         return json({ ok: true });
       }
 
@@ -2968,9 +2988,10 @@ export default {
       if (route === '/shop-admin/settings' && method === 'POST') {
         let body; try { body = await request.json(); } catch { return json({ error: 'invalid json' }, 400); }
         const stmts = [];
-        const set = (k, v) => stmts.push(env.DB.prepare(
+        const changed = [];
+        const set = (k, v) => { stmts.push(env.DB.prepare(
           "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
-        ).bind(k, String(v || '').trim().slice(0, 300)));
+        ).bind(k, String(v || '').trim().slice(0, 300))); changed.push(k); };
         if (body && Object.prototype.hasOwnProperty.call(body, 'paypal_client_id')) set('paypal_client_id', body.paypal_client_id);
         if (body && Object.prototype.hasOwnProperty.call(body, 'paypal_secret')) set('paypal_secret', body.paypal_secret);
         if (body && Object.prototype.hasOwnProperty.call(body, 'paypal_env')) {
@@ -2987,9 +3008,14 @@ export default {
             stmts.push(env.DB.prepare(
               "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
             ).bind(tk, String(body[tk] || '').slice(0, 2000)));
+            changed.push(tk);
           }
         }
-        if (stmts.length) await env.DB.batch(stmts);
+        if (stmts.length) {
+          await env.DB.batch(stmts);
+          // detail 只记改了哪些键，绝不落值（paypal_secret 等敏感）
+          await auditLog(env, 'settings', changed.join(','), stmts.length + ' keys');
+        }
         // 只回布尔状态，绝不把密钥回传前端
         const has = async k => !!(await readSetting(env, k));
         return json({ ok: true, paypal_client_id: await has('paypal_client_id'),
@@ -3208,6 +3234,7 @@ export default {
         const fresh = await env.DB.prepare('SELECT * FROM orders WHERE num=?').bind(num).first();
         await logOrderEvent(env, num, o.status, status, String((body && body.note) || '').slice(0, 300), 'admin');
         if (['paid', 'shipped', 'cancelled', 'refunded'].indexOf(status) >= 0) await notifyOrder(env, fresh, '', false);
+        await auditLog(env, 'order.status', num, o.status + ' → ' + status);
         return json({ ok: true, order: orderRow(fresh) });
       }
 
@@ -3229,6 +3256,7 @@ export default {
         const fresh = await env.DB.prepare('SELECT * FROM orders WHERE num=?').bind(num).first();
         await logOrderEvent(env, num, o.status, 'shipped', (carrier ? carrier + ' ' : '') + tracking, 'admin');
         await notifyOrder(env, fresh, '', false);
+        await auditLog(env, 'order.ship', num, (carrier || '-') + ' ' + tracking);
         return json({ ok: true, order: orderRow(fresh) });
       }
 
@@ -3256,6 +3284,7 @@ export default {
         await logOrderEvent(env, num, o.status, 'paid', 'wire confirmed: ' + payRef, 'admin');
         const fresh = await env.DB.prepare('SELECT * FROM orders WHERE num=?').bind(num).first();
         await notifyOrder(env, fresh, '', false);
+        await auditLog(env, 'order.confirm-paid', num, 'ref: ' + payRef);
         return json({ ok: true, order: orderRow(fresh) });
       }
 
@@ -3314,7 +3343,8 @@ export default {
             'ON CONFLICT(customer_id, sku) DO UPDATE SET price=excluded.price, updated_at=datetime(\'now\')'
           ).bind(id, sku, Math.round(price * 100) / 100));
         }
-        if (stmts.length) await env.DB.batch(stmts);
+        if (stmts.length)         await env.DB.batch(stmts);
+        await auditLog(env, 'customer-prices', 'cust#' + id, stmts.length + ' rows');
         return json({ ok: true, saved: stmts.length });
       }
 
@@ -3401,6 +3431,7 @@ export default {
         }
         if (!stmts.length) return json({ error: 'no valid sku' }, 400);
         await env.DB.batch(stmts);
+        await auditLog(env, 'product-ops', String((body.sku || body.items && body.items[0] && body.items[0].sku) || '').slice(0, 80), stmts.length + ' rows');
         return json({ ok: true, saved: stmts.length });
       }
 
@@ -3426,6 +3457,7 @@ export default {
           'INSERT OR IGNORE INTO product_gallery (sku, url, sort) VALUES (?,?,?)'
         ).bind(sku, u, i));
         if (stmts.length) await env.DB.batch(stmts);
+        await auditLog(env, 'gallery', sku, (body.remove ? 'replace ' : 'append ') + urls.length + ' imgs');
         return json({ ok: true, count: urls.length });
       }
 
@@ -3474,15 +3506,19 @@ export default {
           const ins = await env.DB.prepare(
             'INSERT INTO posts (slug, title, meta_desc, body_html, cover, tags, published) VALUES (?,?,?,?,?,?,?)'
           ).bind(slug, title, meta, html, safeCover, tags, pub).run();
+          await auditLog(env, 'post.create', slug, title.slice(0, 80) + (pub ? ' [发布]' : ' [草稿]'));
           return json({ ok: true, id: ins.meta && ins.meta.last_row_id, slug }, 201);
         }
+        await auditLog(env, 'post.update', slug, title.slice(0, 80) + (pub ? ' [发布]' : ' [草稿]'));
         return json({ ok: true, id, slug });
       }
       if (route === '/shop-admin/post/delete' && method === 'POST') {
         let body; try { body = await request.json(); } catch { return json({ error: 'invalid json' }, 400); }
         const id = Number(body && body.id);
         if (!Number.isInteger(id) || id <= 0) return json({ error: 'invalid id' }, 400);
+        const cur = await env.DB.prepare('SELECT slug FROM posts WHERE id=?').bind(id).first();
         await env.DB.prepare('DELETE FROM posts WHERE id=?').bind(id).run();
+        await auditLog(env, 'post.delete', (cur && cur.slug) || ('#' + id), 'removed');
         return json({ ok: true });
       }
 
@@ -3504,6 +3540,15 @@ export default {
         const r = await env.DB.prepare("SELECT value FROM settings WHERE key='site_check_last'").first();
         let rec = null; try { rec = r ? JSON.parse(r.value) : null; } catch (e) { rec = null; }
         return json({ ok: true, check: rec });
+      }
+
+      // 波F：后台操作审计流水（驾驶舱审计部件消费）
+      if (route === '/shop-admin/audit' && method === 'GET') {
+        const n = Math.min(Math.max(parseInt(url.searchParams.get('limit') || '30', 10) || 30, 1), 100);
+        const r = await env.DB.prepare(
+          'SELECT id, action, target, detail, created_at FROM admin_audit ORDER BY id DESC LIMIT ?'
+        ).bind(n).all().catch(() => ({ results: [] }));
+        return json({ ok: true, audit: r.results || [] });
       }
 
       // 后台开号（批发老客户用）：管理员直接建账户并指定档位，不走公开注册。
@@ -3532,6 +3577,7 @@ export default {
             'INSERT INTO customers (email, pass_hash, pass_salt, name, company, country, phone, tier, admin_note) ' +
             'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
           ).bind(email, hash, salt, name, company, country, phone, tier, note).run();
+          await auditLog(env, 'customer.create', email, 'tier=' + tier);
           // 绝不回显密码/哈希
           return json({ ok: true, customer: { id: ins.meta && ins.meta.last_row_id,
                         email, name, company, country, phone, tier } }, 201);
@@ -3577,6 +3623,7 @@ export default {
         try {
           await env.DB.prepare('UPDATE customers SET ' + sets.join(', ') + ' WHERE id=?')
             .bind(...vals, id).run();
+          await auditLog(env, 'customer.update', 'cust#' + id, sets.map(s => s.split('=')[0]).join(','));
           // 停用必须立刻踢掉在线会话，否则对方手里的 Cookie 还能继续下单
           if (body.active !== undefined && !Number(body.active)) {
             try { await env.DB.prepare('DELETE FROM cust_sessions WHERE customer_id=?').bind(id).run(); }
@@ -4248,6 +4295,7 @@ export default {
           }
         }
         if (stmts.length) await env.DB.batch(stmts);
+        await auditLog(env, 'products/prices', clean.map(c => c.id).slice(0, 20).join(','), stmts.length + ' rows');
         return json({ ok: true, total: items.length, updated: stmts.length, errors });
       } catch (e) {
         return json({ error: 'price update failed', detail: String(e && e.message || e).slice(0, 160) }, 500);
