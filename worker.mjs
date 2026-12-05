@@ -5,7 +5,7 @@
 // 关键：门禁在服务端 —— 所有写接口不论走哪个前端都先过 checkAdmin，
 // 前端登录只决定「能不能拿到输入框」，绝不承担鉴权职责。
 
-// build-tag: 2026-12-05 safe-partial-update admin-login-throttle key-rotation
+// build-tag: 2026-12-06 inquiries-status-note + safe-partial-update + admin-key-rotation
 const MAX_IMAGE = 700000; // dataURL char cap, keeps request body < 1MiB
 const MAX_CONTENT_VALUE = 4000;
 
@@ -273,12 +273,23 @@ const INQUIRIES_SCHEMA = `CREATE TABLE IF NOT EXISTS inquiries (
   message TEXT NOT NULL DEFAULT '',
   product TEXT NOT NULL DEFAULT '',
   ip TEXT NOT NULL DEFAULT '',
+  status TEXT DEFAULT 'new',
+  admin_note TEXT DEFAULT '',
   created_at TEXT DEFAULT (datetime('now'))
 )`;
+// 2026-12-06 询盘管理增强（P0-2）：status(new/replied/archived) + admin_note 内部备注。
+// ⚠️ 线上旧表已存在，CREATE IF NOT EXISTS 不会补列 —— 必须走 ALTER 常量默认值（SQLite 合法）。
+const INQUIRIES_DDL = [
+  "ALTER TABLE inquiries ADD COLUMN status TEXT DEFAULT 'new'",
+  "ALTER TABLE inquiries ADD COLUMN admin_note TEXT DEFAULT ''"
+];
 let inquiriesReady = false;
 async function ensureInquiries(env) {
   if (inquiriesReady) return;
   await env.DB.prepare(INQUIRIES_SCHEMA).run();
+  for (const ddl of INQUIRIES_DDL) {
+    try { await env.DB.prepare(ddl).run(); } catch (e) { /* 列已存在：忽略 */ }
+  }
   inquiriesReady = true;
 }
 
@@ -2244,7 +2255,7 @@ export default {
       try {
         await ensureInquiries(env);
         const r = await env.DB.prepare(
-          'SELECT id, name, contact, message, product, created_at FROM inquiries ORDER BY id DESC LIMIT 200'
+          'SELECT id, name, contact, message, product, status, admin_note, created_at FROM inquiries ORDER BY id DESC LIMIT 200'
         ).all();
         return json({ inquiries: r.results || [] });
       } catch (e) {
@@ -3181,6 +3192,39 @@ export default {
         return json({ ok: true });
       } catch (e) {
         return json({ error: 'delete failed' }, 500);
+      }
+    }
+
+    // 2026-12-06 询盘管理增强（P0-2，已过上方 admin 门禁）：
+    // 状态流转 new→replied→archived（中文界面标签，值为英文枚举）+ 内部备注。
+    // 只许改这两列；备注截 500 字符。列缺失（迁移失败）时如实 500，绝不静默。
+    if (route === '/inquiries/update' && method === 'POST') {
+      let body;
+      try { body = await request.json(); } catch { return json({ error: 'invalid json' }, 400); }
+      const id = Number(body && body.id);
+      if (!Number.isInteger(id) || id <= 0) return json({ error: 'invalid id' }, 400);
+      const INQ_STATUSES = ['new', 'replied', 'archived'];
+      const sets = [], vals = [];
+      if (body.status !== undefined) {
+        const st = String(body.status);
+        if (INQ_STATUSES.indexOf(st) < 0) return json({ error: 'bad status' }, 400);
+        sets.push('status=?'); vals.push(st);
+      }
+      if (body.admin_note !== undefined) {
+        sets.push('admin_note=?'); vals.push(String(body.admin_note).trim().slice(0, 500));
+      }
+      if (!sets.length) return json({ error: 'nothing to update' }, 400);
+      try {
+        await ensureInquiries(env);
+        await env.DB.prepare('UPDATE inquiries SET ' + sets.join(', ') + ' WHERE id=?')
+          .bind(...vals, id).run();
+        const row = await env.DB.prepare(
+          'SELECT id, name, contact, message, product, status, admin_note, created_at FROM inquiries WHERE id=?'
+        ).bind(id).first();
+        if (!row) return json({ error: 'not found' }, 404);
+        return json({ ok: true, inquiry: row });
+      } catch (e) {
+        return json({ error: 'update failed', detail: String(e && e.message || e).slice(0, 120) }, 500);
       }
     }
 
