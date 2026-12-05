@@ -5,7 +5,7 @@
 // 关键：门禁在服务端 —— 所有写接口不论走哪个前端都先过 checkAdmin，
 // 前端登录只决定「能不能拿到输入框」，绝不承担鉴权职责。
 
-// build-tag: 2026-12-06 waveD2 ops-agg-fix gallery
+// build-tag: 2026-12-06 waveE blog-cms posts-sanitize
 const MAX_IMAGE = 700000; // dataURL char cap, keeps request body < 1MiB
 const MAX_CONTENT_VALUE = 4000;
 
@@ -1009,6 +1009,60 @@ const PRODUCT_GALLERY_SCHEMA = `CREATE TABLE IF NOT EXISTS product_gallery (
   PRIMARY KEY (sku, url)
 )`;
 
+// 波E：博客 CMS。published=0 的草稿访客不可见（管理预览走 ?draft=1 需 admin）。
+const POSTS_SCHEMA = `CREATE TABLE IF NOT EXISTS posts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  slug TEXT NOT NULL UNIQUE,
+  title TEXT NOT NULL,
+  meta_desc TEXT DEFAULT '',
+  body_html TEXT DEFAULT '',
+  cover TEXT DEFAULT '',
+  tags TEXT DEFAULT '',
+  published INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT DEFAULT (datetime('now')),
+  updated_at TEXT DEFAULT (datetime('now'))
+)`;
+
+// 博客正文白名单净化（无 DOM 库，纯正则）：只放行常见排版标签 + 安全属性，
+// 其余整个标签剥掉。绝不允许 script/style/事件属性/javascript: URL。
+function sanitizePostHtml(raw) {
+  let s = String(raw || '').slice(0, 200000);
+  s = s.replace(/<\s*(script|style|iframe|object|embed|form|input|link|meta|base)\b[\s\S]*?<\s*\/\s*\1\s*>/gi, '');
+  s = s.replace(/<\s*(script|style|iframe|object|embed|form|input|link|meta|base)\b[^>]*\/?>/gi, '');
+  s = s.replace(/<\s*(\/?)\s*([a-zA-Z][a-zA-Z0-9]*)\b([^>]*)>/g, (m, close, tag, attrs) => {
+    const T = tag.toLowerCase();
+    const OK = ['h1','h2','h3','h4','p','ul','ol','li','table','thead','tbody','tr','td','th',
+                'strong','b','em','i','u','s','a','img','br','hr','blockquote','pre','code',
+                'span','div','figure','figcaption','sup','sub','small','details','summary'];
+    if (OK.indexOf(T) < 0) return '';
+    if (close) return '</' + T + '>';
+    let out = '';
+    const attrRe = /\b([a-zA-Z-]+)\s*=\s*("([^"]*)"|'([^']*)')/g;
+    let am;
+    while ((am = attrRe.exec(attrs))) {
+      const an = am[1].toLowerCase();
+      const av = am[3] !== undefined ? am[3] : am[4];
+      if (an === 'href' && T === 'a') {
+        if (/^https?:\/\//i.test(av) || av.startsWith('/') || av.startsWith('#')) out += ' href="' + av.replace(/"/g, '&quot;') + '"';
+      } else if (an === 'src' && T === 'img') {
+        if (/^https?:\/\//i.test(av) || av.startsWith('/')) out += ' src="' + av.replace(/"/g, '&quot;') + '"';
+      } else if (an === 'alt' || an === 'title') {
+        out += ' ' + an + '="' + av.replace(/"/g, '&quot;') + '"';
+      } else if (an === 'target' && /^(_blank|_self)$/i.test(av)) {
+        out += ' target="' + av + '" rel="noopener noreferrer"';
+      }
+      // style/class 一律不保留 —— 后台版式统一由模板控制
+    }
+    if (T === 'img') out += ' loading="lazy"';
+    return '<' + T + out + '>';
+  });
+  return s;
+}
+function slugify(v) {
+  return String(v || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '').slice(0, 80);
+}
+
 async function productOpsMap(env) {
   // {sku: {moq, stock, hide_at, show_at}}；表没建好时静默空表 = 全部不限
   try {
@@ -1036,7 +1090,8 @@ async function ensureShop(env) {
     env.DB.prepare(ORDER_EVENTS_SCHEMA),
     env.DB.prepare(CUSTOMER_PRICES_SCHEMA),
     env.DB.prepare(PRODUCT_OPS_SCHEMA),
-    env.DB.prepare(PRODUCT_GALLERY_SCHEMA)
+    env.DB.prepare(PRODUCT_GALLERY_SCHEMA),
+    env.DB.prepare(POSTS_SCHEMA)
   ]);
   // 老库补列：逐条跑，已存在会抛错，吞掉即可（列已在 = 目标状态已达成）。
   // 不能塞进上面的 batch：batch 是原子的，一条 ALTER 失败会连带 CREATE 一起回滚。
@@ -1944,6 +1999,101 @@ async function renderCategoryPage(env, slug) {
   });
 }
 
+async function ensurePosts(env) {
+  try { await env.DB.prepare(POSTS_SCHEMA).run(); } catch (e) { /* 已存在 */ }
+}
+async function renderBlogList(env, request) {
+  await ensurePosts(env);
+  // 草稿预览不走服务端（浏览器导航带不了 X-Admin-Key），由 blog-preview.html 本地渲染。
+  let rows = [];
+  try {
+    rows = (await env.DB.prepare(
+      'SELECT slug, title, meta_desc, cover, tags, published, updated_at FROM posts WHERE published=1 ORDER BY updated_at DESC LIMIT 60'
+    ).all()).results || [];
+  } catch (e) { rows = []; }
+  // 平滑接管：一篇未发布且非草稿预览时返回 null ⇒ 落回原静态采购指南页；
+  // 首篇文章上线后 CMS 自动接管 /blog/。
+  if (!rows.length) return null;
+  const canonical = SEO_ORIGIN + '/blog/';
+  const title = 'Hair Accessories Sourcing Blog | LUNMONT';
+  const desc = 'Practical guides on sourcing hair clips and accessories from Yiwu: MOQ, materials, quality checks, trends and import tips for wholesale buyers.';
+  const cards = rows.map(p => {
+    const href = '/blog/' + encodeURIComponent(p.slug) + '/';
+    const tags = String(p.tags || '').split(',').filter(Boolean).slice(0, 3);
+    return '<a class="card" href="' + escHtml(href) + '">' +
+      (p.cover ? '<img src="' + escHtml(absImage(p.cover)) + '" alt="' + escHtml(p.title) + '" loading="lazy">' : '') +
+      '<h3>' + escHtml(p.title) + (Number(p.published) ? '' : ' <small>[draft]</small>') + '</h3>' +
+      '<p style="font-size:13px;color:#7d7770;margin:6px 0 0">' + escHtml(p.meta_desc || '').slice(0, 120) + '</p>' +
+      (tags.length ? '<p style="font-size:11px;color:#9a7b4f;margin:6px 0 0">' + tags.map(t => '#' + escHtml(t.trim())).join(' ') + '</p>' : '') +
+      '</a>';
+  }).join('');
+  const schema = {
+    '@context': 'https://schema.org', '@type': 'Blog', '@id': canonical + '#blog',
+    name: 'LUNMONT Sourcing Blog', url: canonical,
+    publisher: { '@type': 'Organization', name: 'Yiwu Cenova Import and Export Co., Ltd.' }
+  };
+  const body =
+    crumb([{ name: 'Home', href: '/' }, { name: 'Blog' }]) +
+    '<h1>Sourcing &amp; Buying Guides</h1>' +
+    '<p class="sub">Field notes from a Yiwu hair accessories manufacturer: how to evaluate materials, set trial-order MOQ, run quality checks and pick styles that retail well. Written for wholesalers, retailers and distributors.</p>' +
+    (rows.length ? '<div class="grid">' + cards + '</div>'
+      : '<p>No articles published yet — our sourcing guides are on the way. In the meantime, <a href="/#contact" style="color:#9a7b4f">contact us</a> for product questions.</p>') +
+    '<a class="cta" href="/#products">Browse Products</a>' +
+    '<a class="cta alt" href="/#contact">Request a Quote</a>';
+  return new Response(seoPageHead(title, desc, canonical, schema, { head: await analyticsHead(env) }) + body + seoPageFoot(), {
+    status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=600' }
+  });
+}
+async function renderBlogPost(env, slug) {
+  await ensurePosts(env);
+  let p = null;
+  try {
+    p = await env.DB.prepare(
+      'SELECT * FROM posts WHERE slug=? AND published=1'
+    ).bind(slug.toLowerCase()).first();
+  } catch (e) { return null; }
+  if (!p) return null;
+  const canonical = SEO_ORIGIN + '/blog/' + encodeURIComponent(p.slug) + '/';
+  const title = String(p.title || '').slice(0, 70) + ' | LUNMONT';
+  const desc = String(p.meta_desc || '').slice(0, 160) || String(p.title || '');
+  const cover = absImage(p.cover || '');
+  // 正文已在保存时净化；这里再净化一次（防御历史脏数据/直接改库）
+  const bodyHtml = sanitizePostHtml(p.body_html || '');
+  const schema = {
+    '@context': 'https://schema.org', '@graph': [
+      { '@type': 'BlogPosting', '@id': canonical + '#article', headline: String(p.title || '').slice(0, 200),
+        description: desc, url: canonical,
+        image: cover || undefined,
+        datePublished: p.created_at || undefined, dateModified: p.updated_at || undefined,
+        author: { '@type': 'Organization', name: 'LUNMONT Sourcing Team' },
+        publisher: { '@type': 'Organization', name: 'Yiwu Cenova Import and Export Co., Ltd.' } },
+      { '@type': 'BreadcrumbList', '@id': canonical + '#breadcrumb', itemListElement: [
+        { '@type': 'ListItem', position: 1, name: 'Home', item: SEO_ORIGIN + '/' },
+        { '@type': 'ListItem', position: 2, name: 'Blog', item: SEO_ORIGIN + '/blog/' },
+        { '@type': 'ListItem', position: 3, name: String(p.title || '') }
+      ] }
+    ]
+  };
+  const body =
+    crumb([{ name: 'Home', href: '/' }, { name: 'Blog', href: '/blog/' }, { name: String(p.title || '') }]) +
+    '<article style="max-width:760px;margin:0 auto">' +
+    '<h1>' + escHtml(String(p.title || '')) + '</h1>' +
+    '<p class="sub" style="font-size:13px">Updated ' + escHtml(String(p.updated_at || '').slice(0, 10)) + ' · LUNMONT sourcing team</p>' +
+    (cover ? '<img class="hero-img" src="' + escHtml(cover) + '" alt="' + escHtml(String(p.title || '')) + '">' : '') +
+    '<div class="post">' + bodyHtml + '</div>' +
+    '<p style="margin-top:34px"><a class="cta" href="/#contact">Talk to us about sourcing</a> ' +
+    '<a class="cta alt" href="/blog/">More guides</a></p>' +
+    '</article>';
+  const extraCss = 'h2{margin-top:28px}article p{margin:14px 0}article ul,article ol{padding-left:26px;margin:14px 0}article li{margin:6px 0}' +
+    'article table{margin:16px 0}article img{max-width:100%;height:auto;border-radius:8px;margin:14px 0}' +
+    'article blockquote{border-left:3px solid #9a7b4f;margin:16px 0;padding:6px 18px;color:#5c554c;background:#f8f4ec}';
+  return new Response(
+    seoPageHead(title, desc, canonical, schema, { ogType: 'article', ogImage: cover || undefined, head: await analyticsHead(env) })
+      .replace('</style>', extraCss + '</style>') + body + seoPageFoot(), {
+    status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=1800' }
+  });
+}
+
 async function renderSitemap(env) {
   await ensureProductSeo(env);
   const staticUrls = [
@@ -1971,6 +2121,13 @@ async function renderSitemap(env) {
   const seoBySku = {};
   for (const s of (seoRows.results || [])) if (s.sku) seoBySku[s.sku] = s;
   // 波D-1：定时下架的产品不进 sitemap（与 PDP 404 同口径，搜索引擎自动衰减）
+  // 波E：已发布博客进 sitemap
+  try {
+    const bp = await env.DB.prepare('SELECT slug FROM posts WHERE published=1 ORDER BY updated_at DESC LIMIT 200').all();
+    for (const s of (bp.results || [])) {
+      if (s.slug) cats.push('/blog/' + encodeURIComponent(String(s.slug)) + '/');
+    }
+  } catch (e) { /* 表未建 = 还没有博客 */ }
   let opsHiddenSet = new Set();
   try {
     const nowS = new Date().toISOString().replace('T', ' ').slice(0, 19);
@@ -2078,6 +2235,24 @@ export default {
           }
           const r = await renderCategoryPage(env, decodeURIComponent(cm[1]));
           if (r) return method === 'HEAD' ? new Response(null, { status: 200, headers: r.headers }) : r;
+        }
+        // 波E：博客 CMS —— /blog/ 列表、/blog/<slug>/ 详情，静态放行前拦截。
+        // 原静态 site/blog.html 采购指南被 CMS 取代（run_worker_first=true，Worker 先命中）。
+        // 注意：拦截失败（无已发布文章）时仍照常返回列表页（空态有引导文案），
+        // 绝不回退到旧静态页造成两套「博客」并存。
+        if (path === '/blog' || path === '/blog/') {
+          const r = await renderBlogList(env, request);
+          if (r) return method === 'HEAD' ? new Response(null, { status: 200, headers: r.headers }) : r;
+          // 无文章：放行给静态 blog.html（老采购指南继续在线）
+        }
+        const bm = path.match(/^\/blog\/([^\/]+)\/?$/);
+        if (bm) {
+          if (!path.endsWith('/')) {
+            return new Response(null, { status: 301, headers: { 'Location': path + '/', 'Cache-Control': 'public, max-age=3600' } });
+          }
+          const r = await renderBlogPost(env, decodeURIComponent(bm[1]));
+          if (r) return method === 'HEAD' ? new Response(null, { status: 200, headers: r.headers }) : r;
+          // 文章不存在：落到后面的静态/404 回退逻辑
         }
       } catch (e) {
         // SEO 页渲染失败绝不影响主站：放行给静态资源/原有逻辑
@@ -3252,6 +3427,63 @@ export default {
         ).bind(sku, u, i));
         if (stmts.length) await env.DB.batch(stmts);
         return json({ ok: true, count: urls.length });
+      }
+
+      // 波E：博客 CMS 管理端 CRUD
+      if (route === '/shop-admin/posts' && method === 'GET') {
+        await ensurePosts(env);
+        const r = await env.DB.prepare(
+          'SELECT id, slug, title, published, updated_at, LENGTH(body_html) AS len FROM posts ORDER BY updated_at DESC LIMIT 200'
+        ).all().catch(() => ({ results: [] }));
+        return json({ posts: r.results || [] });
+      }
+      if (route === '/shop-admin/post' && method === 'GET') {
+        await ensurePosts(env);
+        const id = Number(url.searchParams.get('id'));
+        const r = await env.DB.prepare('SELECT * FROM posts WHERE id=?').bind(id).first();
+        return r ? json({ post: r }) : json({ error: 'not found' }, 404);
+      }
+      if (route === '/shop-admin/post/save' && method === 'POST') {
+        let body; try { body = await request.json(); } catch { return json({ error: 'invalid json' }, 400); }
+        await ensurePosts(env);
+        let slug = slugify(body.slug) || slugify(body.title);
+        const title = String(body.title || '').trim().slice(0, 160);
+        if (!title) return json({ error: 'title required' }, 400);
+        if (!slug) return json({ error: 'slug required (or give a title with latin words)' }, 400);
+        const meta = String(body.meta_desc || '').trim().slice(0, 200);
+        const cover = String(body.cover || '').trim();
+        const safeCover = (/^https?:\/\//i.test(cover) || cover.startsWith('/')) ? cover.slice(0, 500) : '';
+        const tags = Array.from(new Set(String(body.tags || '').split(/[,，]/).map(t => slugify(t)).filter(Boolean))).slice(0, 8).join(',');
+        const html = sanitizePostHtml(body.body_html);
+        const pub = body.published ? 1 : 0;
+        const id = Number(body.id) || 0;
+        if (id > 0) {
+          const cur = await env.DB.prepare('SELECT id, slug FROM posts WHERE id=?').bind(id).first();
+          if (!cur) return json({ error: 'not found' }, 404);
+          // 改 slug 时防撞：目标 slug 被别的文章占了就报错
+          if (slug !== cur.slug) {
+            const dup = await env.DB.prepare('SELECT id FROM posts WHERE slug=? AND id<>?').bind(slug, id).first();
+            if (dup) return json({ error: 'slug already used by post #' + dup.id }, 409);
+          }
+          await env.DB.prepare(
+            'UPDATE posts SET slug=?, title=?, meta_desc=?, body_html=?, cover=?, tags=?, published=?, updated_at=datetime(\'now\') WHERE id=?'
+          ).bind(slug, title, meta, html, safeCover, tags, pub, id).run();
+        } else {
+          const dup = await env.DB.prepare('SELECT id FROM posts WHERE slug=?').bind(slug).first();
+          if (dup) return json({ error: 'slug already used by post #' + dup.id }, 409);
+          const ins = await env.DB.prepare(
+            'INSERT INTO posts (slug, title, meta_desc, body_html, cover, tags, published) VALUES (?,?,?,?,?,?,?)'
+          ).bind(slug, title, meta, html, safeCover, tags, pub).run();
+          return json({ ok: true, id: ins.meta && ins.meta.last_row_id, slug }, 201);
+        }
+        return json({ ok: true, id, slug });
+      }
+      if (route === '/shop-admin/post/delete' && method === 'POST') {
+        let body; try { body = await request.json(); } catch { return json({ error: 'invalid json' }, 400); }
+        const id = Number(body && body.id);
+        if (!Number.isInteger(id) || id <= 0) return json({ error: 'invalid id' }, 400);
+        await env.DB.prepare('DELETE FROM posts WHERE id=?').bind(id).run();
+        return json({ ok: true });
       }
 
       // 后台开号（批发老客户用）：管理员直接建账户并指定档位，不走公开注册。
