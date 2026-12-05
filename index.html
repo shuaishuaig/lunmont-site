@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<!-- build-tag: 2026-12-06 waveE blog-admin -->
+<!-- build-tag: 2026-12-06 waveE2 sitecheck-widget -->
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Hair Clips & Hair Accessories Manufacturer | LUNMONT</title>
 <meta name="description" content="LUNMONT is a Yiwu hair clip and hair accessories manufacturer offering acetate clips, claw clips and custom wholesale orders with low MOQ. Request a quote today.">
@@ -4323,7 +4323,7 @@ $('#saAnalyticsSave').onclick=async()=>{
 /* ================= 管理驾驶舱（2026-12-06 波A） =================
    部件注册制：每个部件 {id, title, load(), render(body,data)}；
    布局（顺序/宽度/隐藏）+ KPI 目标值存 D1 settings.admin_dash，双端一致。 */
-const DASH_DEFAULT=[['kpi',12],['todo',6],['trend',6],['topsku',6],['country',4],['inquiry',4],['seo',4],['quick',12],['ga4',6]]
+const DASH_DEFAULT=[['kpi',12],['todo',6],['trend',6],['topsku',6],['country',4],['inquiry',4],['seo',4],['sitecheck',4],['quick',12],['ga4',6]]
   .map(([id,w])=>({id:id,w:w,hidden:false}));
 const WIDGETS={
   kpi:{title:'核心指标 KPI',async load(){const d=(($('#dashDays')||{}).value)||'90';const r=await api('/shop-admin/stats?days='+d);return r.ok?r.json():null;},
@@ -4429,6 +4429,16 @@ const WIDGETS={
       b.innerHTML=d.ga4?'<div class="dash-line"><span>GA4 埋点</span><b style="color:#1e7a44">已启用 ✓</b></div><div class="dash-empty">深度报表请直接看 analytics.google.com（本部件后续接 GA4 Data API，需建 SA Token）</div>'
         :'<div class="dash-line"><span>GA4 埋点</span><b style="color:#b9770e">未配置</b></div><div class="dash-line"><span class="act" data-act="set">去商城面板 → 收款设置 → Analytics 填入 G-… →</span></div>';
       const a=b.querySelector('[data-act=set]');if(a)a.onclick=()=>{$('#dashCockpit').classList.remove('on');$('#shopAdminToggle').click();setTimeout(()=>{const t=$('#saTabSettings');t&&t.click();},300);};
+    }},
+  sitecheck:{title:'🔍 站点巡检',load:async()=>{const r=await api('/shop-admin/sitecheck');if(!r.ok)return null;return (await r.json()).check;},
+    render(b,d){ if(!d){b.innerHTML='<div class="dash-empty">还没有巡检记录（工作台「巡检」按钮或每日 automation 跑一次）</div>';return;}
+      const ok=d.ok;
+      b.innerHTML='<div class="dash-line"><span>最近巡检</span><b style="color:'+(ok?'#1e7a44':'#b9770e')+'">'+(ok?'全部通过 ✓':((d.problems||[]).length)+' 项异常')+'</b></div>'+
+        '<div class="dash-line"><span style="color:#9a917f;font-size:11px">'+esc(d.at||'')+'</span></div>'+
+        (ok?'<div class="dash-line"><span>页面 '+(d.stats&&d.stats.pages_checked||0)+' · 图 '+(d.stats&&d.stats.imgs_checked||0)+' · PDP '+(d.stats&&d.stats.pdp_ok||0)+'/'+(d.stats&&d.stats.pdp_probed||0)+'</span></div>'
+          :(d.problems||[]).slice(0,6).map(p=>'<div class="dash-line"><span style="color:#b54848;font-size:12px">· '+esc(String(p))+'</span></div>').join(''))+
+        (ok?'':'<div class="dash-line"><span class="act" data-act="refresh">处理后重取记录 ↻</span></div>');
+      const rc=b.querySelector('[data-act=refresh]');if(rc)rc.onclick=()=>dashLoadData();
     }}
 };
 function x2d(s){return String(s||'').slice(5);}
