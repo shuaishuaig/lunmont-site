@@ -5,7 +5,7 @@
 // 关键：门禁在服务端 —— 所有写接口不论走哪个前端都先过 checkAdmin，
 // 前端登录只决定「能不能拿到输入框」，绝不承担鉴权职责。
 
-// build-tag: 2026-12-06 inquiries-status-note + safe-partial-update + admin-key-rotation
+// build-tag: 2026-12-06 shop-admin-stats dashboard + inquiries-status-note + mergeAbsent
 const MAX_IMAGE = 700000; // dataURL char cap, keeps request body < 1MiB
 const MAX_CONTENT_VALUE = 4000;
 
@@ -2576,6 +2576,82 @@ export default {
           customer: { id: o.customer_id, email: o.cust_email || '', name: o.cust_name || '', company: o.cust_company || '' }
         }));
         return json({ orders: out });
+      }
+
+      // 经营仪表盘（P0-4）：近 N 天订单聚合，Top SKU 在 JS 侧展开 items_json。
+      // 纯读，D1 内几条 GROUP BY，开销小。
+      if (route === '/shop-admin/stats' && method === 'GET') {
+        const days = Math.max(7, Math.min(parseInt(url.searchParams.get('days') || '90', 10) || 90, 365));
+        const since = "datetime('now','-" + days + " day')";
+        const PAID_STAT = "('paid','processing','shipped','delivered')";
+        const daily = await env.DB.prepare(
+          'SELECT date(created_at) AS d, COUNT(*) AS orders, ' +
+          "SUM(CASE WHEN status IN " + PAID_STAT + " THEN total_cents ELSE 0 END) AS paid_cents, " +
+          "SUM(CASE WHEN status='pending_payment' OR status='awaiting_confirmation' THEN 1 ELSE 0 END) AS open_cnt " +
+          'FROM orders WHERE created_at >= ' + since + ' GROUP BY d ORDER BY d'
+        ).all();
+        const totals = await env.DB.prepare(
+          'SELECT COUNT(*) AS orders, ' +
+          "COALESCE(SUM(CASE WHEN status IN " + PAID_STAT + " THEN total_cents ELSE 0 END),0) AS paid_cents, " +
+          "SUM(CASE WHEN status IN " + PAID_STAT + " THEN 1 ELSE 0 END) AS paid_orders, " +
+          "SUM(CASE WHEN status='pending_payment' THEN 1 ELSE 0 END) AS pending_orders, " +
+          "SUM(CASE WHEN status='cancelled' OR status='refunded' THEN 1 ELSE 0 END) AS lost_orders " +
+          'FROM orders WHERE created_at >= ' + since
+        ).first();
+        const byStatus = await env.DB.prepare(
+          'SELECT status, COUNT(*) AS n FROM orders WHERE created_at >= ' + since + ' GROUP BY status'
+        ).all();
+        const byCountry = await env.DB.prepare(
+          "SELECT CASE WHEN ship_country='' THEN 'Unknown' ELSE ship_country END AS country, " +
+          'COUNT(*) AS n, COALESCE(SUM(total_cents),0) AS cents FROM orders WHERE created_at >= ' + since +
+          ' GROUP BY country ORDER BY cents DESC LIMIT 10'
+        ).all();
+        const byPay = await env.DB.prepare(
+          "SELECT CASE WHEN pay_method='' THEN 'none' ELSE pay_method END AS m, COUNT(*) AS n " +
+          'FROM orders WHERE created_at >= ' + since + ' GROUP BY m'
+        ).all();
+        const newCust = await env.DB.prepare(
+          'SELECT COUNT(*) AS n FROM customers WHERE created_at >= ' + since
+        ).first();
+        const inqCnt = await env.DB.prepare(
+          'SELECT COUNT(*) AS n FROM inquiries WHERE created_at >= ' + since
+        ).first().catch(function () { return { n: 0 }; });
+        // Top SKU：拉近 N 天订单的 items_json（封顶 1000 单）在 JS 聚合
+        const recent = await env.DB.prepare(
+          'SELECT items_json FROM orders WHERE created_at >= ' + since +
+          ' AND status IN ' + PAID_STAT + ' ORDER BY id DESC LIMIT 1000'
+        ).all();
+        const skuMap = {};
+        for (const row of (recent.results || [])) {
+          let its = [];
+          try { its = JSON.parse(row.items_json) || []; } catch (e) {}
+          for (const it of its) {
+            const key = String(it.sku || it.name || '?').slice(0, 80);
+            const rec = skuMap[key] || (skuMap[key] = { sku: key, name: String(it.name || key).slice(0, 120), qty: 0, cents: 0 });
+            rec.qty += Number(it.qty || 1);
+            rec.cents += Math.round(Number(it.price_cents != null ? it.price_cents : (Number(it.price || 0) * 100)) * Number(it.qty || 1));
+          }
+        }
+        const topSku = Object.keys(skuMap).map(k => skuMap[k])
+          .sort((a, b) => b.qty - a.qty).slice(0, 10)
+          .map(s => ({ sku: s.sku, name: s.name, qty: s.qty, revenue: money(s.cents) }));
+        const t = totals || {};
+        return json({
+          days: days,
+          kpi: {
+            orders: t.orders || 0, paid_orders: t.paid_orders || 0,
+            paid_revenue: money(t.paid_cents || 0),
+            aov: t.paid_orders ? money(Math.round((t.paid_cents || 0) / t.paid_orders)) : '0.00',
+            pending: t.pending_orders || 0, lost: t.lost_orders || 0,
+            new_customers: (newCust && newCust.n) || 0,
+            inquiries: (inqCnt && inqCnt.n) || 0
+          },
+          daily: (daily.results || []).map(r => ({ d: r.d, orders: r.orders, paid: money(r.paid_cents || 0), open: r.open_cnt || 0 })),
+          by_status: (byStatus.results || []).map(r => ({ status: r.status, n: r.n })),
+          by_country: (byCountry.results || []).map(r => ({ country: r.country, orders: r.n, revenue: money(r.cents) })),
+          by_pay: (byPay.results || []).map(r => ({ method: r.m, n: r.n })),
+          top_sku: topSku
+        });
       }
 
       // 推进订单状态（paid 必须由管理端确认到账后手动标记）
