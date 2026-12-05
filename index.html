@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<!-- build-tag: 2026-12-06 waveB ship-btn timeline tpl-editor -->
+<!-- build-tag: 2026-12-06 waveC cust-segments price-modal tags inq2cust -->
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Hair Clips & Hair Accessories Manufacturer | LUNMONT</title>
 <meta name="description" content="LUNMONT is a Yiwu hair clip and hair accessories manufacturer offering acetate clips, claw clips and custom wholesale orders with low MOQ. Request a quote today.">
@@ -2860,6 +2860,12 @@ function renderInqList(){
     nbtn.textContent = q.admin_note? '改备注' : '加备注';
     nbtn.className='ghost'; nbtn.style.cssText='font-size:11px;margin-top:4px';
     div.appendChild(nbtn);
+    // 波C：一键转为客户档案（预填商城管理→客户→开号表单）
+    const c2btn=document.createElement('button'); c2btn.type='button'; c2btn.dataset.id=q.id;
+    c2btn.textContent='👤 转客户'; c2btn.className='ghost inq-2cust';
+    c2btn.style.cssText='font-size:11px;margin-top:4px;margin-left:6px';
+    c2btn.title='打开商城管理·客户面板并预填开号表单';
+    div.appendChild(c2btn);
     box.appendChild(div);
   });
   // 铁律：innerHTML 重建的列表，事件绑定写在重建函数末尾
@@ -2876,8 +2882,29 @@ function renderInqList(){
     if(r.ok){ const q=inqItems.find(x=>x.id==sel.dataset.id); if(q) q.status=sel.value; renderInqList(); }
     else { inqPanelStatus('状态保存失败','err'); sel.disabled=false; }
   });
+  // 波C：转为客户档案 → 打开商城管理面板客户 tab 并预填开号表单
+  box.querySelectorAll('.inq-2cust').forEach(b=>b.onclick=()=>{
+    const q=inqItems.find(x=>x.id==b.dataset.id); if(!q) return;
+    $('#shopAdminPanel').hidden=false;
+    ['saTabOrders','saTabStats','saTabCustomers','saTabSettings'].forEach(x=>$('#'+x).classList.remove('on'));
+    $('#saTabCustomers').classList.add('on');
+    saTab='customers';
+    $('#saOrders').hidden=true; $('#saStats').hidden=true; $('#saCustomers').hidden=false; $('#saSettings').hidden=true;
+    const contact=String(q.contact||'').trim(), email=/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact)? contact : '';
+    $('#cnEmail').value=email;
+    $('#cnName').value=(q.name||'').trim();
+    $('#cnPhone').value=email? '': contact;
+    $('#cnNote').value='来自询盘 #'+q.id+'：'+String(q.message||'').replace(/\s+/g,' ').slice(0,200);
+    if(q.product) $('#cnNote').value += ' | 意向款：'+q.product;
+    const msg=$('#custMsg'); msg.className='ai-status ok';
+    msg.textContent=email? '已预填开号表单，设置密码后点「建立账户」。'
+                         : '⚠ 该询盘没有邮箱（联系方式：'+(contact||'空')+'），仅预填姓名/备注。';
+    $('#cnPass').focus();
+  });
   // 备注编辑
-  box.querySelectorAll('button.ghost').forEach(b=>b.onclick=async()=>{
+  box.querySelectorAll('button.ghost').forEach(b=>{
+    if(b.classList.contains('inq-2cust')) return;
+    b.onclick=async()=>{
     const q=inqItems.find(x=>x.id==b.dataset.id); if(!q) return;
     const v=prompt('内部备注（仅管理端可见）：', q.admin_note||'');
     if(v===null) return;
@@ -2886,7 +2913,7 @@ function renderInqList(){
       body:JSON.stringify({id:q.id,admin_note:v.trim()})});
     if(r.ok){ const d=await r.json().catch(()=>({})); if(d.inquiry) Object.assign(q,d.inquiry); renderInqList(); }
     else { inqPanelStatus('备注保存失败','err'); b.disabled=false; }
-  });
+  };});
 }
 async function loadInquiries(){
   inqPanelStatus('读取中…');
@@ -3793,7 +3820,9 @@ function renderSaOrders(){
 }
 const ORDER_STATUSES=['pending_payment','awaiting_confirmation','paid','processing','shipped','delivered','cancelled','refunded'];
 const TIER_ZH={retail:'零售价',wholesale:'批发价'};
+const SEG_ZH={lead:'🌱 潜客',active:'🔥 活跃',whale:'🐋 大客户',occasional:'🚶 偶购',sleeping:'😴 沉睡'};
 function custStatus(t,cls){ const s=$('#custStatus'); if(!s) return; s.textContent=t; s.className='ai-status '+(cls||''); }
+let custSegFilter='', custTagFilter='';
 async function loadSaCustomers(){
   try{
     const r=await api('/shop-admin/customers');
@@ -3807,13 +3836,31 @@ function renderSaCustomers(){
   const box=$('#saCustomerList'); if(!box) return;
   box.innerHTML='';
   if(!saCustomers.length){ box.innerHTML='<div class="ai-status">还没有客户。零售客户自行注册，批发老客户用上方开号。</div>'; return; }
-  for(const c of saCustomers){
+  /* 波C-1：分层筛选条 + 标签汇总 + 导出邮箱 */
+  const bar=document.createElement('div');
+  bar.style.cssText='display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:4px 0 8px;font-size:11.5px';
+  const segs=['','lead','active','whale','occasional','sleeping'];
+  bar.innerHTML=segs.map(s=>'<button type="button" data-seg="'+s+'" style="font-size:11px;padding:2px 8px;border:1px solid var(--line);border-radius:12px;background:'+(custSegFilter===s?'#d9a441':'transparent')+';color:'+(custSegFilter===s?'#1a1200':'inherit')+';cursor:pointer">'+(s?SEG_ZH[s]:'全部')+'('+saCustomers.filter(c=>!s||c.segment===s).length+')</button>').join('')+
+    '<button type="button" id="custExportMail" style="font-size:11px;padding:2px 8px;border:1px solid var(--line);border-radius:12px;background:transparent;cursor:pointer;margin-left:auto">导出当前筛选邮箱</button>';
+  box.appendChild(bar);
+  bar.querySelectorAll('[data-seg]').forEach(b=>{b.onclick=()=>{custSegFilter=b.dataset.seg;renderSaCustomers();};});
+  bar.querySelector('#custExportMail').onclick=()=>{
+    const mails=custShown().map(c=>c.email).filter(Boolean);
+    if(!mails.length){custStatus('当前筛选没有客户','err');return;}
+    navigator.clipboard&&navigator.clipboard.writeText(mails.join(','));
+    const blob=new Blob([mails.join('\n')],{type:'text/plain'});
+    const a=document.createElement('a');a.href=URL.createObjectURL(blob);
+    a.download='lunmont-customers-'+(custSegFilter||'all')+'-'+new Date().toISOString().slice(0,10)+'.txt';
+    document.body.appendChild(a);a.click();a.remove();
+    custStatus('已导出 '+mails.length+' 个邮箱'+(navigator.clipboard?'（同时已复制，可直接粘贴群发）':''),'ok');
+  };
+  for(const c of custShown()){
     const active=(c.active===undefined||c.active===null)?1:Number(c.active);
     const tier=(c.tier==='wholesale')?'wholesale':'retail';
     const div=document.createElement('div');
     div.className='cust-row'+(active?'':' off');
     const comp=[c.company,c.country].filter(Boolean).map(esc).join(' · ');
-    div.innerHTML=`<span class="who"><b>${esc(c.email||'')}</b><small>${esc(c.name||'—')}${comp?(' · '+comp):''}${c.phone?(' · '+esc(c.phone)):''}</small></span>
+    div.innerHTML=`<span class="who"><b>${esc(c.email||'')}</b> <small style="color:#b9770e">${SEG_ZH[c.segment]||''}</small><small>${esc(c.name||'—')}${comp?(' · '+comp):''}${c.phone?(' · '+esc(c.phone)):''}${c.tags?(' <span style="color:#1f5e8a">🏷 '+esc(c.tags)+'</span>'):''}</small></span>
       <span><span class="cust-tier ${tier==='wholesale'?'ws':'rt'}">${TIER_ZH[tier]}</span>${active?'':'<br><small style="color:#a33">已停用</small>'}</span>
       <span>${c.order_count||0} 单</span>
       <span>$${esc(c.paid||'0.00')}</span>
@@ -3860,9 +3907,79 @@ function renderSaCustomers(){
     };
     act.appendChild(pb);
 
+    /* 波C-1：编辑标签 */
+    const tg=document.createElement('button');
+    tg.textContent='🏷 标签';
+    tg.onclick=async()=>{
+      const v=prompt('客户标签（逗号分隔，留空清除）：',c.tags||'');
+      if(v===null)return;
+      tg.disabled=true;
+      const ok=await custPatch(c.id,{tags:v});
+      if(ok){ c.tags=v.split(/[,，;；]/).map(s=>s.trim()).filter(Boolean).slice(0,10).join(','); renderSaCustomers(); custStatus('标签已保存','ok'); }
+      else tg.disabled=false;
+    };
+    act.appendChild(tg);
+
+    /* 波C-2/3：客户详情（复购分析 + 一客一价） */
+    const dt=document.createElement('button');
+    dt.textContent='📋 详情/专属价';
+    dt.onclick=()=>custDetailModal(c,div);
+    act.appendChild(dt);
+
     box.appendChild(div);
   }
 }
+function custShown(){
+  return saCustomers.filter(c=>{
+    if(custSegFilter&&c.segment!==custSegFilter)return false;
+    if(custTagFilter&&String(c.tags||'').indexOf(custTagFilter)<0)return false;
+    return true;
+  });
+}
+async function custDetailModal(c,rowEl){
+  let m=document.getElementById('custDetailBox');
+  if(m&&m.dataset.cid===String(c.id)){ m.remove(); return; }
+  if(m) m.remove();
+  m=document.createElement('div'); m.id='custDetailBox'; m.dataset.cid=c.id;
+  m.style.cssText='grid-column:1/-1;border:1px solid var(--line);border-radius:8px;padding:10px;margin-top:6px;font-size:12px;background:rgba(217,164,65,.05)';
+  m.innerHTML='加载详情…';
+  rowEl.appendChild(m);
+  try{
+    const r=await api('/shop-admin/customer-detail?id='+c.id);
+    const d=await r.json();
+    if(!r.ok){ m.textContent='详情加载失败：'+(d.error||r.status); return; }
+    const st=d.stats||{},cu=d.customer||{};
+    let h='<b>'+esc(cu.email)+'</b> · 注册 '+esc((cu.created_at||'').slice(0,10))+'<br>'+
+      '累计 <b>'+st.orders+'</b> 单 · 已付 $'+esc(money2(st.paid_cents))+' · 平均间隔 <b>'+(st.avg_gap_days||0)+'</b> 天<br>'+
+      (st.top_categories&&st.top_categories.length?('主力品类：'+st.top_categories.map(x=>esc(x.cat)+'×'+x.qty).join(' · ')+'<br>'):'')+
+      '<span style="opacity:.7">'+(d.recent_orders||[]).slice(0,5).map(o2=>esc(o2.num)+' '+esc((o2.created_at||'').slice(0,10))+' $'+esc(o2.total)+' ['+esc(o2.status)+']').join('<br>')+'</span>';
+    /* 一客一价编辑区 */
+    h+='<div style="margin-top:8px;border-top:1px dashed var(--line);padding-top:8px"><b>💰 专属价</b>（留空保存=删除；优先级高于批发档）<br>'+
+      '<textarea id="cpArea" rows="4" style="width:100%;font-size:12px;margin-top:4px" placeholder="每行：款号,价格&#10;P261004193749,2.80&#10;TJ901,1.50"></textarea>'+
+      '<div style="display:flex;gap:6px;margin-top:4px"><button type="button" id="cpSave" style="font-size:11px;padding:3px 10px">保存专属价</button>'+
+      '<button type="button" id="cpLoad" style="font-size:11px;padding:3px 10px">载入现值</button><span id="cpMsg" style="font-size:11px"></span></div></div>';
+    m.innerHTML=h;
+    $('#cpLoad').onclick=async()=>{
+      const rr=await api('/shop-admin/customer-prices?id='+c.id);
+      const dd=await rr.json();
+      $('#cpArea').value=(dd.prices||[]).map(p=>p.sku+','+p.price).join('\n');
+      $('#cpMsg').textContent='已载入 '+(dd.prices||[]).length+' 条';
+    };
+    $('#cpSave').onclick=async()=>{
+      const items=$('#cpArea').value.split(/\n+/).map(ln=>{
+        const parts=ln.split(/[,，\t ]+/);
+        return {sku:String(parts[0]||'').trim(),price:Number(parts[1])};
+      }).filter(x=>x.sku);
+      if(!items.length){ $('#cpMsg').textContent='没有有效行'; return; }
+      const rr=await api('/shop-admin/customer-prices',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({id:c.id,items:items})});
+      const dd=await rr.json().catch(()=>({}));
+      $('#cpMsg').textContent=rr.ok?('已保存 '+dd.saved+' 条，客户下次浏览即见专属价'):(dd.error||'保存失败');
+      $('#cpMsg').style.color=rr.ok?'#1a7f37':'#c0392b';
+    };
+  }catch(e){ m.textContent='详情异常'; }
+}
+function money2(cents){ return (Number(cents||0)/100).toFixed(2); }
 async function custPatch(id,patch){
   try{
     const r=await api('/shop-admin/customers/update',{method:'POST',headers:{'Content-Type':'application/json'},
