@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<!-- build-tag: 2026-12-06 orders-csv-export inquiry-status-board rotate-key -->
+<!-- build-tag: 2026-12-06 orders-csv inquiry-board stats-dashboard -->
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Hair Clips & Hair Accessories Manufacturer | LUNMONT</title>
 <meta name="description" content="LUNMONT is a Yiwu hair clip and hair accessories manufacturer offering acetate clips, claw clips and custom wholesale orders with low MOQ. Request a quote today.">
@@ -729,7 +729,20 @@ body.has-snaps .hero .cap h1{font-size:clamp(28px,3vw,40px);line-height:1.32}
 </div>
 <div class="markpanel sans" id="shopAdminPanel" hidden>
   <div class="mp-head"><b>商城管理 · 订单 / 客户 / 收款</b><span><button type="button" id="saExport" title="导出当前订单列表为 CSV（明细逐行，UTF-8 BOM，Excel 直接打开）">导出 CSV</button><button type="button" id="saRefresh">刷新</button><button type="button" id="saClose">关闭</button></span></div>
-  <div class="shop-tabs"><button type="button" class="on" id="saTabOrders">订单</button><button type="button" id="saTabCustomers">客户</button><button type="button" id="saTabSettings">收款设置</button></div>
+  <div class="shop-tabs"><button type="button" class="on" id="saTabOrders">订单</button><button type="button" id="saTabStats">📊 统计</button><button type="button" id="saTabCustomers">客户</button><button type="button" id="saTabSettings">收款设置</button></div>
+  <div id="saStats" hidden>
+    <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+      <span style="font-size:12px;color:var(--muted)">Period</span>
+      <select id="saStatsDays" style="width:auto;padding:3px 8px;font-size:12px">
+        <option value="30">Last 30 days</option>
+        <option value="90" selected>Last 90 days</option>
+        <option value="180">Last 180 days</option>
+        <option value="365">Last 12 months</option>
+      </select>
+      <button type="button" id="saStatsRefresh" style="margin-left:auto;font-size:12px">Reload</button>
+    </div>
+    <div id="saStatsBody" style="font-size:13px"><div class="ai-status">Loading…</div></div>
+  </div>
   <div id="saOrders">
     <div class="so-thead"><span>订单号</span><span>客户</span><span>金额</span><span>状态</span><span>操作</span></div>
     <div id="saOrderList"></div>
@@ -3534,13 +3547,93 @@ $('#saExport').onclick=()=>{
   setTimeout(()=>URL.revokeObjectURL(a.href),5000);
   saStatus('已导出 '+saOrders.length+' 单（明细行 '+ (lines.length-1) +' 条）','ok');
 };
-[['saTabOrders','orders'],['saTabCustomers','customers'],['saTabSettings','settings']].forEach(([id,k])=>{
+[['saTabOrders','orders'],['saTabStats','stats'],['saTabCustomers','customers'],['saTabSettings','settings']].forEach(([id,k])=>{
   $('#'+id).onclick=()=>{ saTab=k;
-    ['saTabOrders','saTabCustomers','saTabSettings'].forEach(x=>$('#'+x).classList.remove('on'));
+    ['saTabOrders','saTabStats','saTabCustomers','saTabSettings'].forEach(x=>$('#'+x).classList.remove('on'));
     $('#'+id).classList.add('on');
-    $('#saOrders').hidden=k!=='orders'; $('#saCustomers').hidden=k!=='customers'; $('#saSettings').hidden=k!=='settings';
+    $('#saOrders').hidden=k!=='orders'; $('#saStats').hidden=k!=='stats'; $('#saCustomers').hidden=k!=='customers'; $('#saSettings').hidden=k!=='settings';
+    if(k==='stats') loadSaStats();
   };
 });
+/* ---- 经营仪表盘（2026-12-06 P0-4）：纯 SVG/CSS，英文标签，数据来自 /shop-admin/stats ---- */
+let saStatsData=null;
+async function loadSaStats(){
+  const box=$('#saStatsBody'); box.innerHTML='<div class="ai-status">Loading…</div>';
+  try{
+    const days=($('#saStatsDays')||{}).value||'90';
+    const r=await api('/shop-admin/stats?days='+days);
+    if(r.status===401){ box.innerHTML='<div class="ai-status err">管理密钥错误，请重新登录 /admin.html</div>'; return; }
+    if(!r.ok){ box.innerHTML='<div class="ai-status err">Stats request failed (HTTP '+r.status+')</div>'; return; }
+    saStatsData=await r.json(); renderSaStats();
+  }catch(e){ box.innerHTML='<div class="ai-status err">Stats load error</div>'; }
+}
+$('#saStatsRefresh').onclick=loadSaStats;
+$('#saStatsDays').onchange=loadSaStats;
+function renderSaStats(){
+  const d=saStatsData, box=$('#saStatsBody');
+  if(!d){ box.innerHTML=''; return; }
+  const k=d.kpi||{};
+  const cards=[
+    ['Paid Revenue','$'+esc(k.paid_revenue||'0.00')],
+    ['Orders',esc(k.orders||0)],
+    ['Paid Orders',esc(k.paid_orders||0)],
+    ['Avg Order Value','$'+esc(k.aov||'0.00')],
+    ['Pending',esc(k.pending||0)],
+    ['Cancelled/Refunded',esc(k.lost||0)],
+    ['New Customers',esc(k.new_customers||0)],
+    ['Inquiries',esc(k.inquiries||0)]
+  ];
+  let h='<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:14px">'+
+    cards.map(c=>'<div style="border:1px solid var(--line);border-radius:8px;padding:10px 12px">'+
+      '<div style="font-size:11px;color:var(--muted);letter-spacing:.06em;text-transform:uppercase">'+c[0]+'</div>'+
+      '<div style="font-size:20px;font-weight:700;margin-top:2px">'+c[1]+'</div></div>').join('')+'</div>';
+  /* --- Daily revenue + orders bar/line chart (pure SVG) --- */
+  const daily=d.daily||[];
+  if(daily.length){
+    const W=600,H=150,P=6;
+    const maxC=Math.max.apply(null,daily.map(x=>Number(x.paid)||0).concat([1]));
+    const maxO=Math.max.apply(null,daily.map(x=>x.orders||0).concat([1]));
+    const bw=Math.max(2,(W-P*2)/daily.length-2);
+    let bars='',pts=[];
+    daily.forEach((x,i)=>{
+      const bh=(Number(x.paid)||0)/maxC*(H-24);
+      const x0=P+i*((W-P*2)/daily.length);
+      bars+='<rect x="'+x0.toFixed(1)+'" y="'+(H-12-bh).toFixed(1)+'" width="'+bw.toFixed(1)+'" height="'+bh.toFixed(1)+'" rx="1" fill="currentColor" opacity=".22"><title>'+esc(x.d)+': $'+esc(x.paid)+' · '+x.orders+' orders ('+x.open+' open)</title></rect>';
+      const ly=H-12-((x.orders||0)/maxO)*(H-24);
+      pts.push((x0+bw/2).toFixed(1)+','+ly.toFixed(1));
+    });
+    h+='<div style="border:1px solid var(--line);border-radius:8px;padding:12px;margin-bottom:14px">'+
+      '<div style="font-size:12px;font-weight:700;margin-bottom:6px">Daily Revenue (bars, $) &amp; Order Count (line) · last '+esc(d.days)+' days</div>'+
+      '<svg viewBox="0 0 '+W+' '+H+'" style="width:100%;height:auto;color:#2f6fed;display:block">'+bars+
+      '<polyline points="'+pts.join(' ')+'" fill="none" stroke="#c0392b" stroke-width="1.6" opacity=".85"/></svg>'+
+      '<div style="font-size:11px;color:var(--muted);margin-top:4px">'+esc(daily[0].d)+' → '+esc(daily[daily.length-1].d)+
+      ' · hover bars for detail</div></div>';
+  } else {
+    h+='<div style="border:1px solid var(--line);border-radius:8px;padding:14px;margin-bottom:14px" class="ai-status">No orders in this period.</div>';
+  }
+  /* --- Top SKU table --- */
+  const top=d.top_sku||[];
+  h+='<div style="display:grid;grid-template-columns:1fr 1fr;gap:14px">';
+  h+='<div><div style="font-size:12px;font-weight:700;margin-bottom:6px">Top Products (paid orders)</div>'+
+    (top.length? '<table style="width:100%;border-collapse:collapse;font-size:12px">'+
+      top.map(s=>'<tr style="border-bottom:1px solid var(--line)"><td style="padding:4px 6px">'+esc(s.name)+'</td>'+
+        '<td style="padding:4px 6px;text-align:right;white-space:nowrap">×'+esc(s.qty)+'</td>'+
+        '<td style="padding:4px 6px;text-align:right;white-space:nowrap">$'+esc(s.revenue)+'</td></tr>').join('')+
+      '</table>' : '<div class="ai-status">No paid order line items.</div>')+'</div>';
+  /* --- By country + by status --- */
+  const bc=d.by_country||[];
+  const bstat=d.by_status||[];
+  const ST_EN={pending_payment:'Pending payment',awaiting_confirmation:'Awaiting confirmation',paid:'Paid',processing:'Processing',shipped:'Shipped',delivered:'Delivered',cancelled:'Cancelled',refunded:'Refunded'};
+  h+='<div><div style="font-size:12px;font-weight:700;margin-bottom:6px">Revenue by Country</div>'+
+    (bc.length? bc.map(c=>'<div style="display:flex;justify-content:space-between;font-size:12px;padding:3px 0;border-bottom:1px solid var(--line)">'+
+      '<span>'+esc(c.country)+'</span><span>$'+esc(c.revenue)+' · '+c.orders+' orders</span></div>').join('')
+      : '<div class="ai-status">—</div>')+
+    '<div style="font-size:12px;font-weight:700;margin:12px 0 6px">Orders by Status</div>'+
+    (bstat.length? bstat.map(s=>'<div style="display:flex;justify-content:space-between;font-size:12px;padding:3px 0">'+
+      '<span>'+esc(ST_EN[s.status]||s.status)+'</span><span>'+s.n+'</span></div>').join('') : '—')+
+    '</div></div>';
+  box.innerHTML=h;
+}
 async function loadShopAdmin(){ saStatus('读取中…'); await Promise.all([loadSaOrders(),loadSaCustomers(),loadSaSettings()]); saStatus(''); }
 async function loadSaOrders(){
   try{
