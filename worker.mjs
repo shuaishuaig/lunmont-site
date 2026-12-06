@@ -5,7 +5,7 @@
 // 关键：门禁在服务端 —— 所有写接口不论走哪个前端都先过 checkAdmin，
 // 前端登录只决定「能不能拿到输入框」，绝不承担鉴权职责。
 
-// build-tag: 2026-12-06 waveF4 display-fx
+// build-tag: 2026-12-06 waveF4.1 inject-last-anchor
 const MAX_IMAGE = 700000; // dataURL char cap, keeps request body < 1MiB
 const MAX_CONTENT_VALUE = 4000;
 
@@ -2297,11 +2297,20 @@ export default {
           try {
             const ah = await analyticsHead(env);
             if (ah && html.indexOf('googletagmanager.com/gtag') < 0 && html.indexOf('google-site-verification') < 0) {
-              html = html.replace(/<\/head>/i, ah + '</head>');
+              // 同 i18n 注入：锚定最后一个 </head>，防命中 JS 字符串字面量
+              const hAnchor = html.toLowerCase().lastIndexOf('</head>');
+              if (hAnchor >= 0) html = html.slice(0, hAnchor) + ah + html.slice(hAnchor);
             }
           } catch (e) { /* 注入失败保持原样 */ }
           if (!html.includes('/i18n.js')) {
-            const injected = html.replace('</body>', '<script src="/i18n.js?v=20261204a" defer></script></body>');
+            // 🔴 锚定「最后一个」</body>，绝不能用 replace('</body>') 命中第一个：
+            // 首页内联 JS 里的字符串字面量（如博客草稿预览 HTML）也含 </body>，
+            // 且出现在真实 </body> 之前 —— 命中字符串内部会把 <script> 插进脚本块，
+            // 其中的 </script> 提前闭合脚本，导致后半页 JS 全部当成正文渲染（2026-12-06 事故）。
+            const anchor = html.lastIndexOf('</body>');
+            const injected = anchor >= 0
+              ? html.slice(0, anchor) + '<script src="/i18n.js?v=20261204a" defer></script>' + html.slice(anchor)
+              : html;
             return new Response(injected, { status: 200, headers: hHtml });
           }
           return new Response(html, { status: 200, headers: hHtml });
