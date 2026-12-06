@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<!-- build-tag: 2026-12-06 waveF4 multi-currency -->
+<!-- build-tag: 2026-12-06 waveF4.1 draft-str-escape -->
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Hair Clips & Hair Accessories Manufacturer | LUNMONT</title>
 <meta name="description" content="LUNMONT is a Yiwu hair clip and hair accessories manufacturer offering acetate clips, claw clips and custom wholesale orders with low MOQ. Request a quote today.">
@@ -3186,11 +3186,11 @@ function baOpenEditor(id){
         'img{max-width:100%;height:auto;border-radius:8px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #e7e1d8;padding:8px 12px;text-align:left}th{background:#f6f1e8}'+
         'blockquote{border-left:3px solid #9a7b4f;margin:16px 0;padding:6px 18px;color:#5c554c;background:#f8f4ec}'+
         '.bar{background:#c98a1b;color:#fff;padding:8px 16px;font-size:13px;position:sticky;top:0}a{color:#9a7b4f}'+
-        '</style></head><body><div class="bar">📝 DRAFT preview · slug: '+esc(body.slug||'(auto from title)')+' · 未保存到线上</div><main>'+
+        '<\/style><\/head><body><div class="bar">📝 DRAFT preview · slug: '+esc(body.slug||'(auto from title)')+' · 未保存到线上</div><main>'+
         '<h1>'+esc(body.title)+'</h1>'+
         (body.meta_desc?'<p style="color:#7d7770">'+esc(body.meta_desc)+'</p>':'')+
         (body.cover?'<img src="'+esc(body.cover)+'" alt="">':'')+
-        '<div>'+body.body_html+'</div></main></body></html>');
+        '<div>'+body.body_html+'</div></main><\/body><\/html>');
       w.document.close();
       baMsg('预览窗口已打开');
     };
