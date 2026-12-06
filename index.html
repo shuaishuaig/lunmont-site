@@ -107,6 +107,13 @@
   .zoomBtn.on{color:var(--ink);border-color:var(--accent)}
   .zoomBtn.on .dot{background:var(--accent)}
   .zoomBtn:hover{border-color:var(--accent)}
+  /* ---- 波F 币种切换器（与 toolbar-v 同风格） ---- */
+  .curSwitch{display:inline-flex;border:1px solid var(--line);background:#2e2119;border-radius:2px;overflow:hidden}
+  .curSwitch[hidden]{display:none}
+  .curSwitch button{border:0;background:transparent;padding:7px 10px;font-size:12px;letter-spacing:.1em;
+    color:var(--muted);cursor:pointer;font-family:"PingFang SC","Microsoft YaHei",sans-serif;transition:.2s}
+  .curSwitch button.on{background:var(--ink);color:#fff}
+  .curSwitch button:hover{color:var(--ink)}
   /* ---- 全部花色面板 ---- */
   .vpanel{position:fixed;inset:0;background:rgba(20,18,14,.86);z-index:60;display:none;
     align-items:center;justify-content:center;padding:5vh 4vw}
@@ -819,6 +826,19 @@ body.has-snaps .hero .cap h1{font-size:clamp(28px,3vw,40px);line-height:1.32}
       <div class="shop-hint">用法：Search Console 添加资源 https://www.lunmont.com/ → 验证方式选「HTML 标记」→ 复制 content 值粘贴到这里保存 → 回 SC 点验证。GA4 建流（Web 渠道）后把 Measurement ID 填这里，全站自动加载并上报 view_item / add_to_cart / begin_checkout / place_order / purchase / generate_lead。</div>
       <button type="button" class="shop-btn" id="saAnalyticsSave" style="max-width:220px">保存 Analytics 设置</button>
     </div>
+    <div class="sp-sec">多币种显示（波F · 仅展示层，USD 仍是结算权威）</div>
+    <div class="shop-form" style="max-width:560px">
+      <div class="shop-hint">前台商品/购物车会出现币种切换器（USD + 下列币种）。换算值仅供客户参考，下单与收款一律按 USD。留空/0 = 不显示该币种。</div>
+      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px">
+        <div><label>EUR →</label><input type="text" id="sfxEUR" maxlength="10" placeholder="0.92"></div>
+        <div><label>GBP →</label><input type="text" id="sfxGBP" maxlength="10" placeholder="0.79"></div>
+        <div><label>RUB →</label><input type="text" id="sfxRUB" maxlength="10" placeholder="92"></div>
+        <div><label>CNY →</label><input type="text" id="sfxCNY" maxlength="10" placeholder="7.2"></div>
+      </div>
+      <label>汇率取值日期（显示给客户防误解）</label><input type="text" id="sfxAt" maxlength="10" placeholder="YYYY-MM-DD，留空=今天">
+      <button type="button" class="shop-btn" id="sfxSave" style="max-width:220px">保存展示汇率</button>
+      <div class="shop-status" id="sfxMsg"></div>
+    </div>
     <div class="sp-sec">邮件模板（波B · 留空=用内置模板）</div>
     <div class="shop-form" style="max-width:640px">
       <div class="shop-hint">可用变量：<code>{num}</code> 订单号 · <code>{name}</code> 客户名 · <code>{status}</code> 状态 · <code>{total}</code> 金额 · <code>{carrier}</code> 承运商 · <code>{tracking}</code> 单号 · <code>{tracklink}</code> 跟踪链接 · <code>{items_html}</code> 明细表格。正文换行会自动转成邮件换行。</div>
@@ -1009,6 +1029,7 @@ Wholesale from Yiwu</h1>
       </span>
       <button type="button" class="zoomBtn on" id="zoomToggle" title="鼠标悬停放大产品图">
         <span class="dot"></span>悬停放大</button>
+      <span class="curSwitch sans" id="curSwitch" hidden title="显示币种（下单仍按 USD）"></span>
       <input type="search" id="searchBox" placeholder="搜索产品 / SKU / 花色">
       <select id="sortSel">
         <option value="rank">推荐排序</option>
@@ -2462,6 +2483,44 @@ function syncVMode(){
 
 /* 悬停放大开关：默认开，偏好存 localStorage（lm_zoom）。关闭时给 body 加 zoooff。 */
 let zoomOn = (function(){ try{ return localStorage.getItem('lm_zoom')!=='0'; }catch(e){ return true; } })();
+
+/* 波F 多币种显示（仅展示层）：USD 永远是结算权威，下单/收款不受影响。
+   fxMap 来自 /api/shop/payment-config 的 fx 字段（管理后台配置）；
+   未配置 = 只有 USD，切换器隐藏。偏好存 lm_cur。 */
+let fxMap = null;
+let cur = (function(){ try{ return localStorage.getItem('lm_cur')||'USD'; }catch(e){ return 'USD'; } })();
+const CUR_SYM = {USD:'$',EUR:'€',GBP:'£',RUB:'₽',CNY:'¥',JPY:'¥',AUD:'A$',CAD:'C$'};
+function curOn(){ return cur!=='USD' && fxMap && Number(fxMap[cur])>0; }
+function disp(pv){
+  const n = Number(pv||0);
+  if(!curOn()) return '$'+n.toFixed(2);
+  const v = n*Number(fxMap[cur]);
+  return (CUR_SYM[cur]||cur+' ')+(cur==='RUB'||cur==='JPY'? Math.round(v).toLocaleString('en-US') : v.toFixed(2));
+}
+function curTag(){ return curOn()? cur : 'USD'; }
+function renderCurSwitch(){
+  const box = document.getElementById('curSwitch'); if(!box) return;
+  const opts = ['USD'].concat(Object.keys(fxMap||{}).filter(k=>k!=='USD'&&k!=='at'&&Number(fxMap[k])>0));
+  if(opts.length<2){ box.hidden=true; return; }
+  box.hidden=false;
+  box.innerHTML = opts.map(c=>'<button data-c="'+c+'" class="'+(c===cur?'on':'')+'">'+(CUR_SYM[c]||c)+'</button>').join('');
+  box.querySelectorAll('button').forEach(b=>b.onclick=()=>{
+    cur=b.dataset.c; try{ localStorage.setItem('lm_cur',cur); }catch(e){}
+    renderCurSwitch();
+    if(typeof liveItems!=='undefined') render(visibleItems());
+    if(typeof renderCart==='function') renderCart();
+    const lb=document.getElementById('lightbox'); if(lb&&!lb.hidden&&lb._it) openLightbox(lb._it);
+  });
+}
+async function initCur(){
+  try{
+    const r=await fetch('/api/shop/payment-config',{credentials:'same-origin'});
+    if(r.ok){ const d=await r.json(); if(d&&d.fx&&Object.keys(d.fx).length>1) fxMap=d.fx; }
+  }catch(e){}
+  if(cur!=='USD'&&!curOn()) cur='USD';
+  renderCurSwitch();
+  if(typeof liveItems!=='undefined'){ try{ render(visibleItems()); }catch(e){} }
+}
 function syncZoom(){
   document.body.classList.toggle('zoooff', !zoomOn);
   const b=document.getElementById('zoomToggle');
@@ -2528,7 +2587,7 @@ function render(items) {
     else if (Number(it.low_stock) > 0 && Number(it.low_stock) <= 10) stockNote = '<div class="stockbar sans" style="color:#c98a1b">Only '+it.low_stock+' left</div>';
     const moqNote = (it.moq && it.moq > 1) ? '<div class="stockbar sans" style="color:#7d7770">MOQ '+it.moq+' pcs</div>' : '';
     const priceHtml = editMode ? '' : (pv>0
-      ? `<div class="price sans">$${pv.toFixed(2)}<i>${isWhole?'USD · 批发':it.tier==='custom'?'USD · Your price':'USD'}</i></div>${stockNote}${moqNote}`
+      ? `<div class="price sans">${disp(pv)}<i>${curTag()}${isWhole?' · 批发':it.tier==='custom'?' · Your price':''}</i></div>${stockNote}${moqNote}`
       : `<div class="price sans">询价<i>INQ</i></div>${moqNote}`);
     el.innerHTML = `<img src="${esc(lead.image||it.image)}" alt="${esc(it.name)}" loading="lazy"${soldOut?' style="filter:grayscale(.9);opacity:.55"':''}>
       <div class="shade"></div>
@@ -2912,14 +2971,15 @@ document.querySelectorAll('#vModeSwitch button').forEach(b=>b.onclick=()=>{
 });
 
 function openLightbox(it){
+  $('#lightbox')._it = it;
   $('#lbImg').src=it.image; $('#lbImg').alt=it.name||'';
   $('#lbName').textContent=it.name||'';
-  $('#lbCat').textContent=(it.category||'')+(it.sku?(' · '+it.sku):'')+(Number(it.price||0)>0?(' · $'+Number(it.price).toFixed(2)+' USD'):'');
+  $('#lbCat').textContent=(it.category||'')+(it.sku?(' · '+it.sku):'')+(Number(it.price||0)>0?(' · '+disp(it.price)+' '+curTag()):'');
   const lbCartBtn=$('#lbCart');
   if(lbCartBtn){
     const pv=Number(it.price||0);
     lbCartBtn.hidden = editMode || !(pv>0) || !(it.id && !String(it.id).startsWith('d'));
-    lbCartBtn.textContent = pv>0 ? ('加入购物车 · $'+pv.toFixed(2)) : '加入购物车';
+    lbCartBtn.textContent = pv>0 ? ('加入购物车 · '+disp(pv)) : '加入购物车';
     lbCartBtn.onclick=()=>{ cartAdd(it); $('#lightbox').hidden=true; document.body.style.overflow=''; cartOpen(true); };
   }
   const mailNode = document.querySelector('[data-content-key="contact_email"]');
@@ -2948,7 +3008,7 @@ $('#inqTagClear').onclick=()=>{ inqProduct=''; $('#inqTag').hidden=true; };
 
 $('#searchBox').oninput=()=>{ searchQ=$('#searchBox').value; refresh(); };
 // 悬停放大开关绑定（必须在 DOM 就绪后调用一次；render 内部只同步视觉状态）
-bindZoom(); syncZoom();
+bindZoom(); syncZoom(); initCur();
 $('#sortSel').onchange=()=>{ sortMode=$('#sortSel').value; refresh(); };
 $('#inqForm').onsubmit=async e=>{
   e.preventDefault();
@@ -3573,7 +3633,7 @@ function renderCart(){
     for(const x of cart){
       const row=document.createElement('div'); row.className='cart-row';
       row.innerHTML=`<img src="${esc(x.image)}" alt="">
-        <div class="nm">${esc(x.name)}<small>${esc(x.sku||'')} · $${Number(x.price).toFixed(2)}</small></div>
+        <div class="nm">${esc(x.name)}<small>${esc(x.sku||'')} · ${disp(x.price)}</small></div>
         <div class="qty"><button data-a="minus">−</button><input type="number" min="1" max="999999" value="${x.qty}"><button data-a="plus">＋</button></div>
         <button class="rm" data-a="del">移除</button>`;
       row._id=x.id; box.appendChild(row);
@@ -3587,7 +3647,7 @@ function renderCart(){
       r.querySelector('[data-a=del]').onclick=()=>{ cart=cart.filter(c=>c.id!==it.id); cartSave(); renderCart(); };
     });
   }
-  $('#cartTotal').textContent='$'+cartSum().toFixed(2);
+  $('#cartTotal').textContent=disp(cartSum());
 }
 $('#cartClose').onclick=()=>cartOpen(false);
 $('#cartBadge').onclick=e=>{ e.preventDefault(); cartOpen(true); };
@@ -4269,7 +4329,13 @@ async function loadSaSettings(){
   try{
     const r=await fetch('/api/shop/payment-config'); if(r.ok){ const d=await r.json(); const w=d.wire||{};
       $('#saWireOn').checked=!!w.enabled; $('#saWireName').value=w.account_name||'';
-      $('#saWireBank').value=w.bank_name||''; $('#saWireNo').value=w.account_no||''; $('#saWireNote').value=w.note||''; }
+      $('#saWireBank').value=w.bank_name||''; $('#saWireNo').value=w.account_no||''; $('#saWireNote').value=w.note||'';
+      // 波F：展示汇率从公开配置回填（fx 已在 payment-config 回显）
+      const fx=d.fx||{};
+      for(const k of ['EUR','GBP','RUB','CNY']){ const el=$('#sfx'+k); if(el) el.value=fx[k]||''; }
+      const at=$('#sfxAt'); if(at) at.value=fx.at||'';
+      if(Object.keys(fx).length>1) fxMap=fx;
+    }
   }catch(e){}
   try{
     const r=await api('/shop-admin/settings'); if(r.ok){ const d=await r.json();
@@ -4538,6 +4604,24 @@ $('#saWireSave').onclick=async()=>{
       bank_name:$('#saWireBank').value.trim(),account_no:$('#saWireNo').value.trim(),note:$('#saWireNote').value.trim()})});
   btn.disabled=false;
   saStatus(r.ok?'汇款收款设置已保存':'保存失败',r.ok?'ok':'err');
+};
+/* 波F：展示汇率保存/回填（仅展示层，结算仍 USD） */
+$('#sfxSave').onclick=async()=>{
+  const btn=$('#sfxSave'); btn.disabled=true;
+  const rates={};
+  for(const k of ['EUR','GBP','RUB','CNY']){
+    const v=String($('#sfx'+k).value||'').trim();
+    if(v) rates[k]=v;
+  }
+  const el=$('#sfxMsg');
+  try{
+    const r=await api('/shop-admin/display-fx',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({rates, at:$('#sfxAt').value.trim()})});
+    const d=await r.json().catch(()=>({}));
+    if(r.ok&&d.ok){ el.textContent='已保存（仅展示层，结算仍按 USD）'; el.className='shop-status ok'; initCur(); }
+    else { el.textContent='保存失败：'+(d.error||('HTTP '+r.status)); el.className='shop-status err'; }
+  }catch(e){ el.textContent='保存异常：'+e; el.className='shop-status err'; }
+  btn.disabled=false;
 };
 $('#saPpSave').onclick=async()=>{
   const btn=$('#saPpSave'); btn.disabled=true;
