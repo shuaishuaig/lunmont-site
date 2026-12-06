@@ -2589,6 +2589,38 @@ export default {
       return json({ ok: true, hideNames: v === '1' });
     }
 
+    // 波F：多币种展示表读写（仅显示层，USD 结算权威不变）。
+    // GET 管理视图回显全表；POST {rates:{EUR:0.92,RUB:90,...}, at:'YYYY-MM-DD'}。
+    // 白名单币种 + 正数校验，币种最多 6 个，防手滑也防注入。
+    if (route === '/shop-admin/display-fx' && method === 'GET') {
+      if (!(await checkAdmin(env, request))) return json({ error: 'unauthorized' }, 401);
+      let fx = {};
+      try { const raw = await readSetting(env, 'display_fx'); if (raw) fx = JSON.parse(raw); } catch (e) {}
+      return json({ ok: true, fx });
+    }
+    if (route === '/shop-admin/display-fx' && method === 'POST') {
+      if (!(await checkAdmin(env, request))) return json({ error: 'unauthorized' }, 401);
+      let body; try { body = await request.json(); } catch { return json({ error: 'invalid json' }, 400); }
+      const ALLOW = ['EUR', 'GBP', 'RUB', 'CNY', 'JPY', 'AUD', 'CAD', 'AED', 'SAR'];
+      const rates = (body && body.rates && typeof body.rates === 'object') ? body.rates : {};
+      const out = {};
+      for (const cur of Object.keys(rates)) {
+        const C = cur.toUpperCase();
+        if (ALLOW.indexOf(C) < 0) continue;
+        const v = Number(rates[cur]);
+        if (C === 'USD' || !(v > 0) || v > 10000) continue;
+        out[C] = Math.round(v * 10000) / 10000;
+        if (Object.keys(out).length >= 6) break;
+      }
+      out.at = /^\d{4}-\d{2}-\d{2}$/.test(String(body && body.at || ''))
+        ? String(body.at) : new Date().toISOString().slice(0, 10);
+      await env.DB.prepare(
+        "INSERT INTO settings (key, value) VALUES ('display_fx', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+      ).bind(JSON.stringify(out)).run();
+      await auditLog(env, 'display-fx', Object.keys(out).filter(k => k !== 'at').join(','), 'rates updated');
+      return json({ ok: true, fx: out });
+    }
+
     if (route === '/content' && method === 'GET') {
       try {
         const loc = localeOf(request);
@@ -2815,8 +2847,15 @@ export default {
           paypal = !!(ppCid && await readSetting(env, 'paypal_secret'));
         } catch (e) {}
         // client-id 可公开（PayPal SDK 本来就写在页面 URL 上）；secret 绝不外传
+        // 波F：多币种「仅展示」换算表。USD 永远是结算权威，这里只给前台显示用；
+        // 未配置时返回空对象，前端只显示 USD。at = 汇率取值日期（过期提示）。
+        let fx = {};
+        try {
+          const rawFx = await readSetting(env, 'display_fx');
+          if (rawFx) fx = JSON.parse(rawFx);
+        } catch (e) { fx = {}; }
         return json({ wire, paypalEnabled: paypal, paypalClientId: paypal ? ppCid : '',
-                      currency: 'USD' });
+                      currency: 'USD', fx });
       }
 
       // 下单（需登录）。pay_method 只记录意向，paypal 真实扣款走 capture。
