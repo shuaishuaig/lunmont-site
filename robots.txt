@@ -6,4 +6,4 @@ Disallow: /admin
 
 Sitemap: https://www.lunmont.com/sitemap.xml
 
-# redeploy trigger 2026-12-07 perf
+# redeploy trigger 2026-12-07 perf2
