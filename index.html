@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<!-- build-tag: 2026-12-06 waveF4.1 draft-str-escape -->
+<!-- build-tag: 2026-12-07 perf-thumb-webp -->
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Hair Clips & Hair Accessories Manufacturer | LUNMONT</title>
 <meta name="description" content="LUNMONT is a Yiwu hair clip and hair accessories manufacturer offering acetate clips, claw clips and custom wholesale orders with low MOQ. Request a quote today.">
@@ -1267,6 +1267,11 @@ async function api(path, opts={}) {
 }
 
 function esc(s){const d=document.createElement('div');d.textContent=s||'';return d.innerHTML;}
+
+/* 性能：卡片/变体小图走 400px WebP 缩略（tools/_site_img_thumbs.py 批量产出，
+   与原名同目录 <stem>-400.webp）；缺缩略或旧图自动回退原 src（onerror）。 */
+function thumb(u){const s=String(u||'');return /\.(jpe?g|png)$/i.test(s)?s.replace(/\.(jpe?g|png)$/i,'-400.webp'):s;}
+function thumbFallback(u){return "this.onerror=null;this.src='"+String(u||'').replace(/'/g,'%27')+"'";}
 
 /* ---- 整页文案可视化编辑：contenteditable + D1 /api/content ---- */
 function contentNodes(){ return Array.prototype.slice.call(document.querySelectorAll('[data-content-key]')); }
@@ -2564,7 +2569,7 @@ function render(items) {
             style="--c1:${esc(v.color||'#ccc')};--c2:${esc(v.color2||v.color||'#999')}"><span></span></button>`;
         }
         return `<button class="vsw${i===0?' on':''}" data-i="${i}" title="${esc(v.label||v.color||'')}">
-          <img src="${esc(v.image)}" alt="${esc(v.label||'')}" loading="lazy"></button>`;
+          <img src="${esc(thumb(v.image))}" alt="${esc(v.label||'')}" loading="lazy" decoding="async" onerror="${esc(thumbFallback(v.image))}"></button>`;
       }).join('');
       strip = `<div class="vstrip">${sws}${extra>0?`<button class="vmore" data-more="1">+${extra}</button>`:''}</div>`;
     }
@@ -2589,7 +2594,7 @@ function render(items) {
     const priceHtml = editMode ? '' : (pv>0
       ? `<div class="price sans">${disp(pv)}<i>${curTag()}${isWhole?' · 批发':it.tier==='custom'?' · Your price':''}</i></div>${stockNote}${moqNote}`
       : `<div class="price sans">询价<i>INQ</i></div>${moqNote}`);
-    el.innerHTML = `<img src="${esc(lead.image||it.image)}" alt="${esc(it.name)}" loading="lazy"${soldOut?' style="filter:grayscale(.9);opacity:.55"':''}>
+    el.innerHTML = `<img src="${esc(thumb(lead.image||it.image))}" alt="${esc(it.name)}" loading="lazy" decoding="async" onerror="${esc(thumbFallback(lead.image||it.image))}"${soldOut?' style="filter:grayscale(.9);opacity:.55"':''}>
       <div class="shade"></div>
       ${soldOut?'<div class="sans" style="position:absolute;top:10px;left:10px;background:#b54848;color:#fff;font-size:11px;padding:2px 10px;border-radius:3px;letter-spacing:.1em;z-index:2">SOLD OUT</div>':''}
       ${tagHtml}
@@ -2948,13 +2953,13 @@ function openVPanel(card){
   $('#vpTitle').textContent = card.name || '';
   $('#vpCount').textContent = vs.length + ' 款花色 / colors';
   $('#vpGrid').innerHTML = vs.map((v,i)=>`<div class="vpanel-item" data-i="${i}">
-      <div class="im"><img src="${esc(v.image)}" alt="${esc(v.label||'')}" loading="lazy"></div>
+      <div class="im"><img src="${esc(thumb(v.image))}" alt="${esc(v.label||'')}" loading="lazy" decoding="async" onerror="${esc(thumbFallback(v.image))}"></div>
       <p>${esc(v.label||v.sku||'')}</p></div>`).join('');
   $('#vpGrid').querySelectorAll('.vpanel-item').forEach(el=>el.onclick=()=>{
     const c=[...$('#grid').children].find(x=>x._card===card);
     const v=vs[Number(el.dataset.i)];
     if(c && v){
-      c.querySelector(':scope > img').src=v.image;
+      const ci=c.querySelector(':scope > img');ci.onerror=(function(o){return function(){this.onerror=null;this.src=o}})(v.image);ci.src=thumb(v.image);
       c.querySelectorAll('.vsw').forEach(x=>x.classList.remove('on'));
       const on=c.querySelector('.vsw[data-i="'+el.dataset.i+'"]');
       if(on) on.classList.add('on');
@@ -3632,7 +3637,7 @@ function renderCart(){
   } else {
     for(const x of cart){
       const row=document.createElement('div'); row.className='cart-row';
-      row.innerHTML=`<img src="${esc(x.image)}" alt="">
+      row.innerHTML=`<img src="${esc(thumb(x.image))}" alt="" loading="lazy" decoding="async" onerror="${esc(thumbFallback(x.image))}">
         <div class="nm">${esc(x.name)}<small>${esc(x.sku||'')} · ${disp(x.price)}</small></div>
         <div class="qty"><button data-a="minus">−</button><input type="number" min="1" max="999999" value="${x.qty}"><button data-a="plus">＋</button></div>
         <button class="rm" data-a="del">移除</button>`;
