@@ -71,7 +71,12 @@ button:disabled{opacity:.55;cursor:wait}
         // ⚠️ 密钥只放 sessionStorage：关标签页即失效，不落长期 cookie
         sessionStorage.setItem('lunmont_admin_key', k);
         say('登录成功，正在进入…', 'ok');
-        location.replace('/?admin=1');
+        // 2026-12-08 双环境跳转：本机工作台（127.0.0.1/localhost）里本页是
+        // /site/admin.html 静态副本，② 编辑面板走「本地页+代理」链路，登录后
+        // 要回 /site/index.html；线上 www.lunmont.com 仍回根路径，行为不变。
+        var home = (location.hostname === '127.0.0.1' || location.hostname === 'localhost')
+          ? '/site/index.html?admin=1' : '/?admin=1';
+        location.replace(home);
         return;
       }
       go.disabled = false;
