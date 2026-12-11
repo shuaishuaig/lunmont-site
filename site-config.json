@@ -1,0 +1,30 @@
+{
+  "domain": "lunmont.com",
+  "baseUrl": "https://lunmont.com",
+  "companyZh": "义乌市玥岑进出口有限公司",
+  "companyEn": "Yiwu Cenova Import and Export Co., Ltd.",
+  "phone": "+86 182 6882 0516",
+  "email": "lunmontfa@gmail.com",
+  "metaVerification": "",
+  "publishedLinks": {
+    "libraryMain": "https://workbuddy.link/p/HC83w4lHHvqSmqetrUWp3p",
+    "librarySingle": "https://workbuddy.link/p/SDucnV006zUTqqo24yktW6",
+    "workbuddySite": "https://yuecen-import-export.app.workbuddy.host/?sharecode=7UWIFOJAOR"
+  },
+  "upload": {
+    "categoryId": "accessories",
+    "categoryZh": "饰品",
+    "categoryEn": "Accessories",
+    "groupId": "acetate",
+    "groupZh": "醋酸发夹",
+    "groupEn": "Acetate Hair Clips",
+    "maxEdge": 900,
+    "jpegQuality": 80
+  },
+  "future": {
+    "storage": "local",
+    "publishEndpoint": null,
+    "note": "后续接对象存储 / 自动发布时，只需替换 site_studio.publish()，前端上传流程不变"
+  },
+  "theme": "classic"
+}
