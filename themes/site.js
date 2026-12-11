@@ -1,6 +1,6 @@
 /* Site core logic: bilingual, catalog render, lightbox, inquiry mailto.
    Theme-neutral — visual identity lives in themes/*.css only. */
-const CONFIG = { email:'lunmontfa@gmail.com', whatsapp:'', phone:'+86 18268820516', wechat:'' };
+const CONFIG = { email:'lunmontfa@gmail.com', whatsapp:'+8618268820516', phone:'+86 182 6882 0516', wechat:'' };
 const LABEL = {
   email:{zh:'邮箱',en:'Email'}, whatsapp:{zh:'WhatsApp',en:'WhatsApp'},
   phone:{zh:'电话',en:'Phone'}, wechat:{zh:'微信',en:'WeChat'}
@@ -73,7 +73,6 @@ function openLB(src, cap){
   document.getElementById('lb').classList.add('on');
 }
 document.getElementById('lang').onclick = ()=>{ lang = lang==='zh'?'en':'zh'; applyLang(); fillSkuOptions(); };
-document.getElementById('licimg').onclick = ()=>openLB('assets/business-license.jpg', lang==='zh'?'营业执照（副本）':'Business License (duplicate)');
 document.getElementById('lb').onclick = ()=>document.getElementById('lb').classList.remove('on');
 document.addEventListener('keydown', e=>{ if(e.key==='Escape') document.getElementById('lb').classList.remove('on'); });
 document.getElementById('inq').onsubmit = e=>{
@@ -90,7 +89,7 @@ document.getElementById('inq').onsubmit = e=>{
   const subject = 'Website inquiry' + (sku ? ' - ' + sku : '');
   const body = ['Name / Company: '+name, 'Contact: '+contact,
                 'SKU: '+(sku||'-'), '', 'Message:', text, '',
-                'Sent from https://lunmont.asia'].join('\n');
+                'Sent from https://lunmont.com'].join('\n');
   window.location.href = 'mailto:'+CONFIG.email+'?subject='+encodeURIComponent(subject)+'&body='+encodeURIComponent(body);
   msg.className='ok';
   msg.textContent = lang==='zh'
