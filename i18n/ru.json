@@ -176,7 +176,6 @@
     "How LUNMONT sources and produces acetate hair clips and hair accessories: Yiwu supply chain, quality checks, custom development and export packing.": "Как LUNMONT закупает и производит ацетатные заколки и аксессуары для волос: цепочка поставок в Иу, контроль качества, разработка под заказ и экспортная упаковка.",
     "How an order moves / 订单流程": "Как проходит заказ",
     "Import and export enterprise / 进出口企业": "Импортно-экспортное предприятие",
-    "Import and export of goods and technology; wholesale of daily necessities, kitchen and household items, hardware; online sales / 货物进出口；技术进出口；日用品批发；厨具卫具及日用杂品批发；五金产品批发；互联网销售": "Импорт и экспорт товаров и технологий; оптовая торговля товарами повседневного спроса, кухонными и хозяйственными товарами, скобяными изделиями; интернет-продажи",
     "Inquiries are handled by email; this site does not store form data, use cookies or tracking scripts. How we collect and use information is described in our": "Запросы обрабатываются по электронной почте; этот сайт не сохраняет данные форм, не использует файлы cookie или скрипты отслеживания. Как мы собираем и используем информацию, описано в нашей",
     "Italiano": "Italiano",
     "Item no., quantity, destination port / 款号、数量、目的港": "Артикул, количество, порт назначения",
@@ -523,6 +522,7 @@
     "(e.g. breakage, de-bonding, obvious color deviation);": "(например, поломка, отслоение, явное отклонение цвета);",
     "(义乌市玥岑进出口有限公司), based in Yiwu, Zhejiang, China. We specialize in hair accessories — acetate hair clips, claw clips and fashion hair accessories — supplying wholesalers, retailers and distributors worldwide.": "базирующаяся в Иу, провинция Чжэцзян, Китай. Мы специализируемся на аксессуарах для волос — заколках из ацетата, зажимах-крабах и модных аксессуарах для волос — и поставляем оптовикам, розничным продавцам и дистрибьюторам по всему миру.",
     ").hidden=true; if(verPreviewing!==null) backToCurrent(); // 退出管理模式：样式面板收起，未保存的样式改动一律丢弃（基线 = 已保存版本） $(": ").hidden=true; if(verPreviewing!==null) backToCurrent(); // Выход из режима управления: панель стилей сворачивается, несохранённые изменения стилей отбрасываются (базовая версия = сохранённая версия) $(",
-    ").onclick=closeAllShop; /* ---- 登录 / 注册 ---- */ $(": ").onclick=closeAllShop; /* ---- Вход / Регистрация ---- */ $("
+    ").onclick=closeAllShop; /* ---- 登录 / 注册 ---- */ $(": ").onclick=closeAllShop; /* ---- Вход / Регистрация ---- */ $(",
+    "Import and export of goods and technology; wholesale of jewelry and accessories; retail of jewelry and accessories; sales of hair accessories / 货物进出口；技术进出口；珠宝首饰批发；珠宝首饰零售；美发饰品销售": "Импорт и экспорт товаров и технологий; оптовая торговля ювелирными изделиями и аксессуарами; розничная торговля ювелирными изделиями и аксессуарами; продажа аксессуаров для волос"
   }
 }
