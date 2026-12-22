@@ -1776,6 +1776,25 @@ function seoPageHead(title, desc, canonical, extraSchema, opts) {
     '.gal{display:flex;gap:10px;flex-wrap:wrap;margin:-16px 0 8px}' +
     '.gth{border:2px solid #e7e1d8;background:#f4efe7;padding:0;width:76px;height:76px;cursor:pointer}' +
     '.gth:hover,.gth.on{border-color:#9a7b4f}.gth img{width:100%;height:100%;object-fit:cover}' +
+    '.keybar{border:1px solid #ece6dd;border-radius:10px;background:#faf7f1;padding:12px 16px;margin-bottom:26px}' +
+    '.kb-h{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;gap:12px}' +
+    '.kb-t{font-size:12px;letter-spacing:.12em;color:#9a7b4f;font-weight:700}' +
+    '.kb-sub{color:#7d7770;font-weight:400;letter-spacing:0;margin-left:8px;font-size:12px}' +
+    '.kb-all{font-size:12px;color:#9a7b4f;text-decoration:none;border:1px solid #d8c9ae;border-radius:20px;padding:4px 14px;background:#fff;white-space:nowrap}' +
+    '.kb-all:hover{background:#9a7b4f;color:#fff}' +
+    '.keylist{display:flex;gap:10px;overflow-x:auto;padding-bottom:2px}' +
+    '.keyitem{flex:0 0 auto;display:flex;align-items:center;gap:9px;background:#fff;border:1px solid #e7e1d8;border-radius:10px;padding:6px 14px 6px 6px;text-decoration:none;color:inherit}' +
+    '.keyitem:hover{border-color:#9a7b4f;box-shadow:0 4px 12px rgba(154,123,79,.14)}' +
+    '.keyitem img{width:44px;height:44px;border-radius:7px;object-fit:cover;background:#f4efe7}' +
+    '.ki-t{display:flex;flex-direction:column;max-width:150px}' +
+    '.ki-n{font-size:12px;line-height:1.35;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}' +
+    '.ki-s{font-size:10px;color:#9a918a;margin-top:2px}' +
+    '.ggrid{display:grid;grid-template-columns:repeat(3,1fr);grid-auto-rows:minmax(90px,1fr);gap:3px;background:#f4efe7;border:1px solid #ece6dd;border-radius:10px;overflow:hidden;max-width:760px;margin:0 auto}' +
+    '.ggrid img{width:100%;height:100%;object-fit:cover;display:block;cursor:zoom-in;background:#fff}' +
+    '.ggrid img.big{grid-column:span 2;grid-row:span 2}' +
+    '.gnote{text-align:center;font-size:12px;color:#7d7770;margin:8px 0 0}' +
+    '.lightbox{position:fixed;inset:0;background:rgba(10,8,6,.88);display:none;align-items:center;justify-content:center;z-index:99;cursor:zoom-out}' +
+    '.lightbox.on{display:flex}.lightbox img{max-width:92vw;max-height:88vh;object-fit:contain;border-radius:6px}' +
     'footer{border-top:1px solid #e7e1d8;padding:28px 6vw;font-size:13px;color:#7d7770;text-align:center}' +
     '</style></head>\n<body>' +
     '<nav><a class="logo" href="/">LUNMONT</a><a href="/">Home</a><a href="/#products">Products</a><a href="/#contact">Contact</a></nav>\n<main>';
@@ -1803,12 +1822,12 @@ async function renderProductPage(env, slug) {
   let p = null;
   // 先按 sku 找（最稳），再按 product_seo.slug 反查 sku
   const bySku = await env.DB.prepare(
-    'SELECT id, name, category, image, sku, material, size_type, styles, family, price FROM products WHERE lower(sku)=? LIMIT 1'
+    'SELECT id, name, category, image, sku, parent_sku, material, size_type, styles, family, price FROM products WHERE lower(sku)=? LIMIT 1'
   ).bind(slug.replace(/^sku:/, '').toLowerCase()).first();
   if (bySku) { p = bySku; if (!seo) seo = seoMap['sku:' + String(p.sku).toLowerCase()] || null; }
   if (!p && seo && seo.sku) {
     p = await env.DB.prepare(
-      'SELECT id, name, category, image, sku, material, size_type, styles, family, price FROM products WHERE sku=? LIMIT 1'
+      'SELECT id, name, category, image, sku, parent_sku, material, size_type, styles, family, price FROM products WHERE sku=? LIMIT 1'
     ).bind(seo.sku).first();
   }
   if (!p) return null;
@@ -1830,6 +1849,18 @@ async function renderProductPage(env, slug) {
     ).bind(String(p.sku || '').toLowerCase()).all();
     galleryImgs = (g.results || []).map(x => absImage(x.url)).filter(Boolean);
   } catch (e) { galleryImgs = []; }
+  // 2026-12-21 同产品组图：parent_sku 组内全部花色图（一产品一组图，绝不串产品）
+  let groupRows = [];
+  try {
+    const grpKey = String(p.parent_sku || p.sku || '').trim();
+    if (grpKey) {
+      const g2 = await env.DB.prepare(
+        'SELECT sku, name, image FROM products WHERE (parent_sku=? OR sku=?) AND image IS NOT NULL AND image<>\'\' ORDER BY sku LIMIT 9'
+      ).bind(grpKey, grpKey).all();
+      groupRows = g2.results || [];
+    }
+  } catch (e) { groupRows = []; }
+  const groupImgs = groupRows.map(r => absImage(r.image)).filter(Boolean);
   const title = seoTitle(p, seo);
   const desc = seoDesc(p, seo);
   const canonical = SEO_ORIGIN + '/p/' + encodeURIComponent(productSlug(p, seo)) + '/';
@@ -1863,8 +1894,8 @@ async function renderProductPage(env, slug) {
   ];
   const faqHtml = '<h2>FAQ</h2>' + faqs.map(f =>
     '<div class="faq"><h3>' + escHtml(f[0]) + '</h3><p>' + escHtml(f[1]) + '</p></div>').join('');
-  // Product.image 数组 = 主图 + 画廊（Google 富结果吃多图画廊）
-  const allImgs = [img, ...galleryImgs].filter(Boolean).slice(0, 9);
+  // Product.image 数组 = 主图 + 同产品花色组 + 画廊（Google 富结果吃多图画廊）
+  const allImgs = [...new Set([img, ...groupImgs, ...galleryImgs].filter(Boolean))].slice(0, 9);
   const schema = {
     '@context': 'https://schema.org', '@graph': [
       { '@type': 'Product', '@id': canonical + '#product', name: nameEn,
@@ -1884,33 +1915,55 @@ async function renderProductPage(env, slug) {
     ]
   };
   // 2026-11-23 SEO 补齐：相关产品（同分类其它 SKU，内链 + 页面厚度）
+  // 2026-12-21 升级为「商品键」导航条：置顶到页首，客人看完这款直接点下一款。
+  let keybarHtml = '';
   let relatedHtml = '';
   try {
     const rel = await env.DB.prepare(
-      'SELECT id, name, image, sku FROM products WHERE category=? AND id<>? AND image IS NOT NULL AND image<>\'\' ORDER BY id DESC LIMIT 4'
-    ).bind(p.category, p.id).all();
+      'SELECT id, name, image, sku, parent_sku FROM products WHERE category=? AND image IS NOT NULL AND image<>\'\' AND (parent_sku IS NULL OR parent_sku<>?) AND sku<>? ORDER BY id DESC LIMIT 6'
+    ).bind(p.category, String(p.parent_sku || p.sku || ''), String(p.sku || '')).all();
     const relSeo = await env.DB.prepare('SELECT sku, slug, name_en FROM product_seo').all();
     const relMap = {};
     for (const s of (relSeo.results || [])) if (s.sku) relMap[s.sku] = s;
-    const relItems = (rel.results || []).map(r => {
+    const items = (rel.results || []).map(r => {
       const seoR = relMap[r.sku];
       const rn = (seoR && seoR.name_en) || String(r.name || '');
       const rh = '/p/' + encodeURIComponent(productSlug(r, seoR)) + '/';
       const ri = absImage(r.image);
-      return '<a class="card" href="' + escHtml(rh) + '">' +
+      return '<a class="keyitem" href="' + escHtml(rh) + '">' +
         (ri ? '<img src="' + escHtml(ri) + '" alt="' + escHtml(rn) + '" loading="lazy">' : '') +
-        '<h3>' + escHtml(rn) + '</h3></a>';
+        '<span class="ki-t"><span class="ki-n">' + escHtml(rn.slice(0, 60)) + '</span>' +
+        '<span class="ki-s">' + escHtml(String(r.sku || '')) + '</span></span></a>';
     }).join('');
-    if (relItems) relatedHtml = '<h2>Related Products</h2><div class="grid">' + relItems + '</div>';
+    if (items) {
+      keybarHtml = '<div class="keybar"><div class="kb-h"><span class="kb-t">MORE STYLES · 更多款式' +
+        '<span class="kb-sub">看完这款，继续挑 →</span></span>' +
+        '<a class="kb-all" href="/c/' + cat.slug + '/">All ' + escHtml(cat.en) + ' ›</a></div>' +
+        '<div class="keylist">' + items + '</div></div>';
+      relatedHtml = ''; // 键条已承担相关产品导航，底部不再重复
+    }
   } catch (e) { /* 相关产品失败不影响主页面 */ }
+  // 同产品组图宫格：≥3 张花色 → 1大+小图网格；否则退回单大图
+  const gridImgs = [...new Set(groupImgs.length ? groupImgs : [img, ...galleryImgs].filter(Boolean))].slice(0, 9);
+  let heroHtml = '';
+  if (gridImgs.length >= 3) {
+    heroHtml = '<div class="ggrid">' + gridImgs.map((u, i) =>
+      '<img' + (i === 0 ? ' class="big" id="pdpHero"' : ' id="pdpHero' + i + '"') +
+      ' src="' + escHtml(u) + '" alt="' + escHtml(nameEn) + (i ? ' style ' + (i + 1) : '') + '" loading="' + (i ? 'lazy' : 'eager') + '">'
+    ).join('') + '</div>' +
+      '<p class="gnote">' + gridImgs.length + ' styles in this set · tap any image to zoom</p>';
+  } else if (img) {
+    heroHtml = '<img class="hero-img" id="pdpHero" src="' + escHtml(img) + '" alt="' + escHtml(nameEn + ' - ' + cat.en) + '" width="1080" height="800">' +
+      (galleryImgs.length ? '<div class="gal">' + [img, ...galleryImgs].filter(Boolean).map(u =>
+        '<button class="gth" data-u="' + escHtml(u) + '"><img src="' + escHtml(u) + '" alt="' + escHtml(nameEn) + ' view" loading="lazy"></button>'
+      ).join('') + '</div>' : '');
+  }
   const body =
+    keybarHtml +
     crumb([{ name: 'Home', href: '/' }, { name: cat.en, href: '/c/' + cat.slug + '/' }, { name: nameEn }]) +
     '<h1>' + escHtml(nameEn) + '</h1>' +
     '<p class="sub">' + escHtml(cat.en) + (p.sku ? ' · SKU ' + escHtml(p.sku) : '') + ' · Wholesale &amp; Custom Orders</p>' +
-    (img ? '<img class="hero-img" id="pdpHero" src="' + escHtml(img) + '" alt="' + escHtml(nameEn + ' - ' + cat.en) + '" width="1080" height="800">' : '') +
-    (galleryImgs.length ? '<div class="gal">' + [img, ...galleryImgs].filter(Boolean).map(u =>
-      '<button class="gth" data-u="' + escHtml(u) + '"><img src="' + escHtml(u) + '" alt="' + escHtml(nameEn) + ' view" loading="lazy"></button>'
-    ).join('') + '</div>' : '') +
+    heroHtml +
     '<h2>Product Overview</h2><p>' + escHtml(desc) + '</p>' + specHtml +
     '<h2>Application Scenarios</h2>' +
     '<p>This ' + escHtml(cat.en.toLowerCase()) + ' is selected by wholesalers and retailers for everyday hair styling and fashion accessory lines. ' +
@@ -1923,6 +1976,10 @@ async function renderProductPage(env, slug) {
     faqHtml + relatedHtml +
     '<a class="cta" href="/#contact">Request a Quote</a>' +
     '<a class="cta alt" href="/c/' + cat.slug + '/">More ' + escHtml(cat.en) + '</a>' +
+    '<div class="lightbox" id="lb"><img alt=""></div>' +
+    (gridImgs.length >= 3 ? '<script>var lb=document.getElementById("lb"),lbi=lb.querySelector("img");' +
+      'document.querySelectorAll(".ggrid img").forEach(function(im){im.onclick=function(){lbi.src=im.src;lb.classList.add("on")}});' +
+      'lb.onclick=function(){lb.classList.remove("on")};</script>' : '') +
     (galleryImgs.length ? '<script>document.querySelectorAll(".gth").forEach(function(b){b.onclick=function(){' +
       'var h=document.getElementById("pdpHero");if(h)h.src=b.getAttribute("data-u");' +
       'document.querySelectorAll(".gth").forEach(function(x){x.classList.remove("on")});b.classList.add("on")}});</script>' : '');
