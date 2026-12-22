@@ -66,33 +66,39 @@
   .sec-head{text-align:center;margin-bottom:52px}
   .sec-head small{font-size:12px;letter-spacing:.5em;color:var(--accent)}
   .sec-head h2{margin-top:14px;font-size:clamp(24px,3vw,34px);font-weight:600;letter-spacing:.15em}
-  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:22px}
-  .card{position:relative;height:400px;overflow:hidden;background:#2a1e18}
-  /* 只作用于卡片主图（:scope 直系子元素）—— 变体缩略图是同名后代 img，不能被一起放大 */
-  .card > img{width:100%;height:100%;object-fit:cover;transition:transform .6s ease;will-change:transform}
-  /* 悬停放大：跟随鼠标位置、适中 1.5×（不做二次请求）；body.zoooff 时整体关闭 */
-  body:not(.zoooff) .card:hover > img{transform:scale(1.5)}
-  .card .shade{position:absolute;inset:0;background:linear-gradient(180deg,transparent 55%,rgba(15,14,12,.62))}
-  .card .cap{position:absolute;left:22px;right:22px;bottom:20px;color:#fff}
-  .card .cap h3{font-size:18px;letter-spacing:.15em;font-weight:600}
-  .card .cap p{font-size:13px;color:#e8e2d8;letter-spacing:.08em;margin-top:3px}
-  /* 仅图片展示开关(2026-11-26):body.hide-names 时产品卡隐藏名称/副标题/标签,只留图与价格 */
-  body.hide-names .card .cap h3,body.hide-names .card .cap p,body.hide-names .card .tags{display:none}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(262px,1fr));gap:18px}
+  /* 2026-12-21 卡片改版：对齐工作台选品目录（白卡 + 材质标签 + 花色缩略条 + 名称/SKU/查看规格） */
+  .card{position:relative;background:#fffdf9;border:1px solid rgba(231,225,216,.35);border-radius:10px;overflow:hidden;color:#0f0e0c;transition:box-shadow .2s,transform .2s}
+  .card:hover{box-shadow:0 12px 28px rgba(0,0,0,.30);transform:translateY(-2px)}
+  .card .pcimg{position:relative;aspect-ratio:1/1;overflow:hidden;background:#f4efe7}
+  .card .pcimg > img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .6s ease;will-change:transform}
+  body:not(.zoooff) .card:hover .pcimg > img{transform:scale(1.5)}
+  .card .mat{position:absolute;left:8px;top:8px;background:rgba(15,14,12,.72);color:#fff;font-size:11px;padding:3px 9px;border-radius:4px;letter-spacing:.04em;z-index:2;max-width:56%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .card .pcprice{position:absolute;left:8px;bottom:8px;background:rgba(15,14,12,.72);color:#fff;font-size:12.5px;padding:4px 10px;border-radius:4px;z-index:2;letter-spacing:.04em}
+  .card .pcprice i{font-style:normal;font-size:10px;color:#e8c9a0;margin-left:5px}
+  .card .pcthumbs{display:flex;align-items:center;gap:5px;padding:9px 10px 2px}
+  .card .pcinfo{padding:7px 12px 12px}
+  .card .pcname{font-size:14px;line-height:1.45;height:40px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;letter-spacing:.02em}
+  .card .pcmeta{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-top:6px}
+  .card .pcs{font-size:11px;color:#9a918a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .card .pclink{font-size:12px;color:#9a7b4f;white-space:nowrap;flex:0 0 auto}
+  .card .pcnote{font-size:11px;margin-top:4px}
+  body.hide-names .card .pcname,body.hide-names .card .tags{display:none}
   /* ---- 变体（花色）条：一张卡 = 一个产品，卡内切换 SKU ---- */
-  .card .vstrip{position:absolute;left:0;right:0;bottom:86px;display:flex;align-items:center;gap:8px;
-    padding:0 20px;overflow-x:auto;scrollbar-width:none;z-index:2}
-  .card .vstrip::-webkit-scrollbar{display:none}
-  .card .vsw{flex:0 0 auto;width:32px;height:32px;border-radius:50%;border:1px solid rgba(255,255,255,.5);
-    background:#2a1e18;padding:0;cursor:pointer;overflow:hidden;transition:transform .2s,box-shadow .2s}
+  .card .vsw{flex:0 0 auto;width:30px;height:30px;border-radius:5px;border:1px solid #e7e1d8;
+    background:#f4efe7;padding:0;cursor:pointer;overflow:hidden;transition:transform .2s,box-shadow .2s}
   .card .vsw img{width:100%;height:100%;object-fit:cover;display:block;transition:none;transform:none!important}
   .card .vsw:hover{transform:translateY(-2px)}
-  .card .vsw.on{box-shadow:0 0 0 2px rgba(15,14,12,.55),0 0 0 3.5px #c08b72}
+  .card .vsw.on{border:2px solid #c08b72}
+  .card .vsw.dotimg{border-radius:50%;overflow:hidden;border:1px solid #e7e1d8;background:#f4efe7}
+  .card .vsw.dotimg.on{border:2px solid #c08b72}
+  .card .vsw.dotimg img{width:100%;height:100%;object-fit:cover;display:block;border-radius:50%}
   .card .vsw.dot{overflow:visible;background:transparent;border:0}
   .card .vsw.dot span{display:block;width:100%;height:100%;border-radius:50%;
-    box-shadow:inset 0 0 0 1px rgba(255,255,255,.55);background:var(--c1,#ccc)}
+    box-shadow:inset 0 0 0 1px rgba(15,14,12,.25);background:var(--c1,#ccc)}
   .card .vsw.dot.pat span{background:repeating-conic-gradient(var(--c1,#ccc) 0 25%,var(--c2,#999) 25% 50%) 0 0/11px 11px}
-  .card .vmore{flex:0 0 auto;border:1px solid rgba(255,255,255,.5);background:rgba(15,14,12,.45);
-    color:#fff;font-size:11px;letter-spacing:.08em;padding:6px 10px;cursor:pointer;font-family:inherit}
+  .card .vmore{flex:0 0 auto;border:0;background:#f6f1e8;color:#7d7770;
+    font-size:11px;letter-spacing:.04em;padding:3px 8px;border-radius:10px;cursor:pointer;font-family:inherit}
   .card .vmore:hover{background:rgba(15,14,12,.7)}
   /* ---- 变体模式切换（产品区工具栏内）---- */
   .toolbar-v{display:inline-flex;border:1px solid var(--line);background:#2e2119}
@@ -329,6 +335,20 @@
   .cattree::-webkit-scrollbar-thumb{background:#d8cdb8}
   .ct-title{font-size:11px;letter-spacing:.28em;color:var(--accent);margin:0 0 14px}
   .ct-group{margin-bottom:16px}
+  /* 两级手风琴 */
+  .ct-dim{border-bottom:1px solid rgba(231,225,216,.08);margin:0 -4px}
+  .ct-dimh{display:flex;align-items:center;gap:8px;width:100%;border:0;background:none;cursor:pointer;
+    padding:13px 8px;font-family:inherit;color:#e3d6c5;font-size:13.5px;letter-spacing:.1em;text-align:left}
+  .ct-dimh:hover{color:var(--ink)}
+  .ct-dimh .ct-dimn{font-weight:600}
+  .ct-dimh .ct-dimsel{margin-left:auto;font-size:11px;color:var(--accent);max-width:118px;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:400}
+  .ct-dimh i{font-style:normal;color:#8a7c68;font-size:11px;transition:transform .2s;margin-left:6px;flex:0 0 auto}
+  .ct-dimh .ct-dimsel + i{margin-left:6px}
+  .ct-dim:not(.open) .ct-dimh i{transform:rotate(-90deg);margin-left:auto}
+  .ct-dim.open .ct-dimh i{transform:rotate(0deg)}
+  .ct-dim .ct-sub{display:none;padding:0 8px 12px}
+  .ct-dim.open .ct-sub{display:block}
   .ct-group>h5{font-size:11px;letter-spacing:.18em;color:#a89878;font-weight:400;
     margin:0 0 7px;padding-bottom:5px;border-bottom:1px solid #f0e9dc;display:flex;
     justify-content:space-between;align-items:center}
@@ -380,7 +400,7 @@
     line-height:1;padding:0 2px;font-family:inherit}
   .ftag button:hover{color:#c0392b}
   /* 卡片角标：品类 / 尺寸 */
-  .card .tags{position:absolute;left:12px;top:12px;display:flex;gap:5px;z-index:3;flex-wrap:wrap;max-width:70%}
+  .card .tags{position:absolute;right:8px;top:8px;display:flex;gap:5px;z-index:3;flex-wrap:wrap;max-width:52%;justify-content:flex-end}
   .card .tags span{font-size:9.5px;letter-spacing:.1em;padding:3px 7px;background:rgba(15,14,12,.55);
     color:#fff;backdrop-filter:blur(3px)}
   @media (max-width:960px){
@@ -1016,10 +1036,7 @@ Wholesale from Yiwu</h1>
 
   <!-- 分类归纳：顶部筛选条 + 已选条件回显 -->
   <div class="fbar2" id="fbar2" hidden>
-    <div class="frow" id="frowCat"><label>品类<br>TYPE</label></div>
-    <div class="frow" id="frowStyle"><label>款式<br>STYLE</label></div>
-    <div class="frow" id="frowSize"><label>尺寸<br>SIZE</label></div>
-    <div class="frow" id="frowFam"><label>色系<br>COLOR</label></div>
+    <!-- 2026-12-21：品类/款式/尺寸/色系 移入左侧两级筛选面板，顶栏只留工具 -->
     <div class="spacer"></div>
     <div class="frow">
       <span class="fbar2"></span>
@@ -2564,13 +2581,18 @@ function render(items) {
         if (vMode==='dot') {
           const on = i===0 ? ' on':'';
           const pat = v.pattern ? ' pat':'';
-          return `<button class="vsw dot${pat}${on}" data-i="${i}" title="${esc(v.label||v.color||'')}"
-            style="--c1:${esc(v.color||'#ccc')};--c2:${esc(v.color2||v.color||'#999')}"><span></span></button>`;
+          // 有显式颜色数据 → 纯色/双色圆点；没有（线上绝大多数）→ 用该花色缩略图做圆形背景，绝不空灰
+          if (v.color) {
+            return `<button class="vsw dot${pat}${on}" data-i="${i}" title="${esc(v.label||v.color||'')}"
+              style="--c1:${esc(v.color)};--c2:${esc(v.color2||v.color)}"><span></span></button>`;
+          }
+          return `<button class="vsw dotimg${on}" data-i="${i}" title="${esc(v.label||v.sku||'')}">
+            <img src="${esc(thumb(v.image))}" alt="" loading="lazy" decoding="async" onerror="${esc(thumbFallback(v.image))}"></button>`;
         }
         return `<button class="vsw${i===0?' on':''}" data-i="${i}" title="${esc(v.label||v.color||'')}">
           <img src="${esc(thumb(v.image))}" alt="${esc(v.label||'')}" loading="lazy" decoding="async" onerror="${esc(thumbFallback(v.image))}"></button>`;
       }).join('');
-      strip = `<div class="vstrip">${sws}${extra>0?`<button class="vmore" data-more="1">+${extra}</button>`:''}</div>`;
+      strip = `<div class="pcthumbs">${sws}${extra>0?`<button class="vmore" data-more="1">+${extra}</button>`:''}</div>`;
     }
     // 角标：尺寸（有才显示）+ 款式（最多 2 个），让筛选结果一眼可核对
     const badges = [];
@@ -2591,15 +2613,21 @@ function render(items) {
     else if (Number(it.low_stock) > 0 && Number(it.low_stock) <= 10) stockNote = '<div class="stockbar sans" style="color:#c98a1b">Only '+it.low_stock+' left</div>';
     const moqNote = (it.moq && it.moq > 1) ? '<div class="stockbar sans" style="color:#7d7770">MOQ '+it.moq+' pcs</div>' : '';
     const priceHtml = editMode ? '' : (pv>0
-      ? `<div class="price sans">${disp(pv)}<i>${curTag()}${isWhole?' · 批发':it.tier==='custom'?' · Your price':''}</i></div>${stockNote}${moqNote}`
-      : `<div class="price sans">询价<i>INQ</i></div>${moqNote}`);
-    el.innerHTML = `<img src="${esc(thumb(lead.image||it.image))}" alt="${esc(it.name)}" loading="lazy" decoding="async" onerror="${esc(thumbFallback(lead.image||it.image))}"${soldOut?' style="filter:grayscale(.9);opacity:.55"':''}>
-      <div class="shade"></div>
-      ${soldOut?'<div class="sans" style="position:absolute;top:10px;left:10px;background:#b54848;color:#fff;font-size:11px;padding:2px 10px;border-radius:3px;letter-spacing:.1em;z-index:2">SOLD OUT</div>':''}
-      ${tagHtml}
-      ${strip}
+      ? `<div class="pcprice sans">${disp(pv)}<i>${curTag()}${isWhole?' 批发':it.tier==='custom'?'':''}</i></div>`
+      : `<div class="pcprice sans">询价<i>INQ</i></div>`);
+    const matTag = it.material ? `<div class="mat">${esc(it.material)}</div>` : '';
+    const skuTxt = esc(String(it.sku || (it.variants && it.variants[0] && it.variants[0].sku) || ''));
+    el.innerHTML = `<div class="pcimg"><img src="${esc(thumb(lead.image||it.image))}" alt="${esc(it.name)}" loading="lazy" decoding="async" onerror="${esc(thumbFallback(lead.image||it.image))}"${soldOut?' style="filter:grayscale(.9);opacity:.55"':''}>
+      ${matTag}
+      ${soldOut?'<div class="sans" style="position:absolute;top:8px;right:8px;background:#b54848;color:#fff;font-size:11px;padding:2px 10px;border-radius:3px;letter-spacing:.1em;z-index:2">SOLD OUT</div>':''}
       ${priceHtml}
-      <div class="cap"><h3>${esc(it.baseName||it.name)}</h3><p class="sans">${esc(sub)}</p></div>
+      </div>
+      ${strip}
+      <div class="pcinfo">
+      <div class="pcname">${esc(it.baseName||it.name)}</div>
+      <div class="pcmeta"><span class="pcs">${skuTxt}${vs.length>1?' · '+vs.length+' 款花色':''}</span><span class="pclink">查看规格 ›</span></div>
+      ${stockNote||moqNote?'<div class="pcnote sans">'+[stockNote,moqNote].filter(Boolean).join('')+'</div>':''}
+      </div>
       ${editMode && !String(it.id).startsWith('d') ? '<button class="pen sans" data-id="'+esc(it.id)+'">改信息</button><button class="opsb sans" data-id="'+esc(it.id)+'" title="MOQ / 库存 / 定时上下架 / 画廊">📦 运营</button><button class="del sans" data-id="'+esc(it.id)+'">删除</button>':''}`;
     el._card = it;
     grid.appendChild(el);
@@ -2609,7 +2637,7 @@ function render(items) {
     e.stopPropagation();
     const card=b.closest('.card'); const it=card._card;
     const v=it.variants[Number(b.dataset.i)]; if(!v) return;
-    card.querySelector(':scope > img').src = v.image;   // 只换主图，不重建（保留滚动位置与动效）
+    card.querySelector('.pcimg > img').src = v.image;   // 只换主图，不重建（保留滚动位置与动效）
     card.querySelectorAll('.vsw').forEach(x=>x.classList.remove('on'));
     b.classList.add('on');
   });
@@ -2618,7 +2646,7 @@ function render(items) {
     openVPanel(b.closest('.card')._card);
   });
   grid.querySelectorAll('.card').forEach(c=>{
-    const im=c.querySelector(':scope > img');
+    const im=c.querySelector('.pcimg > img');
     if(im){
       c.onmousemove=e=>{
         if(!zoomOn) return;
@@ -2632,7 +2660,7 @@ function render(items) {
   grid.querySelectorAll('.card').forEach(c=>c.onclick=e=>{
     if(editMode) return; // 编辑态点卡片不开灯箱，避让「改信息/删除」操作
     if(e.target.closest('.del')||e.target.closest('.pen')) return;
-    if(e.target.closest('.vstrip')) return;
+    if(e.target.closest('.pcthumbs')) return;
     const it=c._card;
     if(it && !String(it.id).startsWith('d')) openLightbox(it.variants&&it.variants[0] ? Object.assign({}, it, it.variants[0]) : it);
   });
@@ -2768,8 +2796,43 @@ function closeOps(){ if(opsPanelEl) opsPanelEl.style.display='none'; }
 /* ---- 产品区：分类归纳（品类/款式/尺寸/色系 四层筛选）+ 搜索 + 排序 + 灯箱 ---- */
 let liveItems = [], flatItems = [], searchQ = '', sortMode = 'rank';
 // 多选筛选状态：空 Set = 不限
-const F = { cat:new Set(), style:new Set(), size:new Set(), fam:new Set() };
-const F_LABEL = { cat:'品类', style:'款式', size:'尺寸', fam:'色系' };
+const F = { cat:new Set(), mat:new Set(), ptype:new Set(), style:new Set(), size:new Set(), fam:new Set(), spec:new Set(), price:new Set() };
+/* 2026-12-21 两级筛选：材质/产品类型/款式元素从 名称+材质 文本关键词派生（前端规则），
+   不依赖 D1 回填；命中多桶就进多桶，漏网归「其他」。 */
+const MAT_RULES = [
+  ['醋酸/板材', ['醋酸','板材','acetate']],
+  ['合金/金属', ['合金','金属','锌合金','铜','电镀','metal','alloy']],
+  ['亚克力/树脂', ['亚克力','树脂','acrylic','resin']],
+  ['塑料/PS', ['塑料','pvc','塑料ps']],
+  ['布艺/纱', ['布','纱','绸','缎','绒','蕾丝','fabric','mesh']],
+  ['珍珠/水钻', ['珍珠','水钻','钻','rhinestone','pearl','水晶']],
+];
+const PTYPE_RULES = [
+  ['抓夹/鲨鱼夹', ['抓夹','鲨鱼夹','claw']],
+  ['BB夹/刘海夹', ['bb夹','刘海夹','边夹','鸭嘴夹','snap']],
+  ['弹簧夹', ['弹簧夹','弹簧','spring']],
+  ['发圈/大肠圈', ['发圈','大肠圈','头绳','皮筋','scrunchie','hair tie']],
+  ['发箍/顶夹', ['发箍','headband']],
+  ['耳饰', ['耳环','耳钉','耳夹','earring']],
+  ['套装', ['套装','set']],
+];
+const STYLE_RULES = [
+  ['蝴蝶结',['蝴蝶结','bow']],['珍珠',['珍珠','pearl']],['水钻/镶钻',['水钻','镶钻','rhinestone','crystal']],
+  ['花朵',['花朵','碎花','雏菊','玫瑰','flower','floral']],['星星',['星星','star']],
+  ['格纹/条纹',['格纹','条纹','格子','plaid','striped']],['波点',['波点','圆点','polka']],
+  ['动物',['小熊','兔子','海星','贝壳','蝴蝶','butterfly']],
+  ['流苏/链条',['流苏','链条','tassel','chain']],['豹纹',['豹纹','leopard']],
+  ['渐变/晕染',['渐变','晕染','ombre']],['爱心',['爱心','心形','heart']],
+];
+function facetText(x){ return String((x.name||'')+' '+(x.baseName||'')+' '+(x.material||'')+' '+(x.category||'')).toLowerCase(); }
+function matchRules(rules, txt, fallback){
+  const hit=[];
+  for (const [bucket,kws] of rules){
+    for (const k of kws){ if (txt.indexOf(k)>=0){ hit.push(bucket); break; } }
+  }
+  return hit.length?hit:(fallback?[fallback]:[]);
+}
+const F_LABEL = { cat:'品类', mat:'材质', ptype:'产品类型', style:'款式元素', size:'尺寸', fam:'色系', spec:'规格', price:'价格' };
 const FAM_SWATCH = {
   '红系':'#c0392b','粉系':'#e78787','橙系':'#e89639','黄系':'#e0c04a','绿系':'#4a9b6e',
   '青系':'#3a9aa8','蓝系':'#3f6fb5','紫系':'#8367b5','棕色系':'#8a5a3b','灰色系':'#9a9a98',
@@ -2779,11 +2842,19 @@ const SIZE_ORDER = { '迷你':0, '小号':1, '中号':2, '大号':3 };
 
 function itemFacets(x){
   // 兼容老数据（无分类字段时按原 category 兜底，绝不因缺字段漏筛）
+  const txt = facetText(x);
+  const nv = (x.variants||[]).length || 1;
+  const spec = nv>=5 ? '套装(≥5花色)' : (nv===1 ? '单花色' : '小套装(2-4花色)');
+  const price = Number(x.price||0)>0 ? '有报价' : '询价中';
   return {
     cat: [x.category || ''],
-    style: Array.isArray(x.styles) ? x.styles : [],
+    mat: matchRules(MAT_RULES, txt, '其他材质'),
+    ptype: matchRules(PTYPE_RULES, txt, '其他'),
+    style: Array.isArray(x.styles)&&x.styles.length ? x.styles : matchRules(STYLE_RULES, txt, ''),
     size: x.size ? [x.size] : [],
-    fam: x.family ? [x.family] : []
+    fam: x.family ? [x.family] : [],
+    spec: [spec],
+    price: [price]
   };
 }
 function matchF(x){
@@ -2829,95 +2900,84 @@ function countBy(field){
   return m;
 }
 
-/* ---------- 左侧分类树 ---------- */
+/* ---------- 左侧两级筛选面板（一级=维度行，展开二级=选项） ---------- */
+const DIM_ORDER = [
+  { key:'cat',   title:'品类' },
+  { key:'mat',   title:'材质' },
+  { key:'ptype', title:'产品类型' },
+  { key:'style', title:'款式元素' },
+  { key:'fam',   title:'色系' },
+  { key:'spec',  title:'规格' },
+  { key:'price', title:'价格' },
+  { key:'size',  title:'尺寸' },
+];
+let dimOpen = (function(){ try{ return JSON.parse(localStorage.getItem('lm_dimopen')||'{}'); }catch(e){ return {}; } })();
+function saveDimOpen(){ try{ localStorage.setItem('lm_dimopen', JSON.stringify(dimOpen)); }catch(e){} }
+const SPEC_ORDER = ['套装(≥5花色)','小套装(2-4花色)','单花色'];
+function dimSort(key, keys, cnt){
+  if (key==='size') return keys.sort((a,b)=>(SIZE_ORDER[a]||9)-(SIZE_ORDER[b]||9));
+  if (key==='fam')  return keys.sort((a,b)=>(Object.keys(FAM_SWATCH).indexOf(a))-(Object.keys(FAM_SWATCH).indexOf(b)));
+  if (key==='spec') return keys.sort((a,b)=>(SPEC_ORDER.indexOf(a)+99)-(SPEC_ORDER.indexOf(b)+99));
+  return keys.sort((a,b)=>cnt[b]-cnt[a] || String(a).localeCompare(String(b),'zh'));
+}
 function paintTree(){
   const tree = $('#cattree');
   if (!liveItems.length){ tree.hidden = true; $('#catwrap').classList.add('noside'); return; }
   tree.hidden = false; $('#catwrap').classList.remove('noside');
 
-  const groups = [
-    { key:'cat',   title:'品类 TYPE' },
-    { key:'style', title:'款式 STYLE' },
-    { key:'size',  title:'尺寸 SIZE' },
-    { key:'fam',   title:'色系 COLOR' },
-  ];
-  let html = '<p class="ct-title">分类 / CATEGORIES</p>';
-  groups.forEach(g=>{
+  let html = '<p class="ct-title">筛选 / FILTER</p>';
+  for (const g of DIM_ORDER){
     const cnt = countBy(g.key);
-    const keys = Object.keys(cnt);
-    if (!keys.length) return;
-    // 尺寸按 小→中→大 排；色系按固定色环顺序；其余按数量降序
-    if (g.key === 'size') keys.sort((a,b)=>(SIZE_ORDER[a]||9)-(SIZE_ORDER[b]||9));
-    else if (g.key === 'fam') keys.sort((a,b)=>(Object.keys(FAM_SWATCH).indexOf(a))-(Object.keys(FAM_SWATCH).indexOf(b)));
-    else keys.sort((a,b)=>cnt[b]-cnt[a]);
-    const first = keys[0];
-    const open = F[g.key].size > 0;
-    // 分组标题右侧的「清除」只在该组有选中项时出现，避免一排无意义的按钮
-    html += `<div class="ct-group" data-g="${g.key}"><h5>${g.title}${
-      F[g.key].size ? `<button type="button" class="ct-all" data-g="${g.key}">清除</button>` : ''
-    }</h5>`;
-    html += `<div class="ct-sub">`;
-    keys.slice(0, g.key==='fam'?14:20).forEach(k=>{
+    let keys = Object.keys(cnt);
+    if (!keys.length) continue;
+    keys = dimSort(g.key, keys, cnt);
+    const sel = [...F[g.key]];
+    // 有选中项的组自动展开；否则看记忆；默认收起
+    const open = sel.length > 0 || !!dimOpen[g.key];
+    const sumTxt = sel.length ? (sel.length<=2 ? sel.join('、') : sel.length+' 项') : '';
+    html += `<div class="ct-dim${open?' open':''}" data-g="${g.key}">
+      <button type="button" class="ct-dimh" aria-expanded="${open?'true':'false'}">
+        <span class="ct-dimn">${g.title}</span>
+        ${sumTxt?`<span class="ct-dimsel">${esc(sumTxt)}</span>`:''}
+        <i>▾</i></button>
+      <div class="ct-sub">`;
+    keys.slice(0, g.key==='fam'?14:24).forEach(k=>{
       const on = F[g.key].has(k) ? ' on' : '';
       const sw = g.key==='fam'
         ? `<span class="sw" style="background:${FAM_SWATCH[k]||'#ccc'}"></span>` : '';
       const btn = `<button type="button" class="ct-item${on}" data-g="${g.key}" data-v="${esc(k)}">
         <span>${sw}${esc(k)}</span><span class="n">${cnt[k]}</span></button>`;
-      // 品类节点：有 SEO 落地页（/c/slug）时挂外链（与筛选同口径互链，button 外平级，合法 HTML）
       const lp = (g.key==='cat' && !editMode && CAT_LANDING[k])
         ? `<a class="ct-lp" href="${esc(CAT_LANDING[k].path)}" title="SEO 落地页 ${esc(CAT_LANDING[k].en)}">↗</a>` : '';
       html += lp ? '<span class="ct-wrap">' + btn + lp + '</span>' : btn;
     });
     html += `</div></div>`;
-  });
+  }
   html += `<button type="button" class="ct-clear" id="ctClear">清除全部筛选</button>`;
   tree.innerHTML = html;
 
   // 铁律：innerHTML 重建后事件绑定必须写在此函数末尾
+  tree.querySelectorAll('.ct-dimh').forEach(h=>h.onclick=()=>{
+    const d=h.closest('.ct-dim'); const k=d.dataset.g;
+    const now=!d.classList.contains('open');
+    d.classList.toggle('open', now); h.setAttribute('aria-expanded', now?'true':'false');
+    dimOpen[k]=now; saveDimOpen();
+  });
   tree.querySelectorAll('.ct-item').forEach(b=>b.onclick=()=>{
     const g=b.dataset.g, v=b.dataset.v;
     if (F[g].has(v)) F[g].delete(v); else F[g].add(v);
     refresh();
   });
-  tree.querySelectorAll('.ct-all').forEach(b=>b.onclick=()=>{
-    F[b.dataset.g].clear(); refresh();
-  });
   const cl = $('#ctClear'); if (cl) cl.onclick=()=>{ clearFilters(); };
 }
 
-/* ---------- 顶部筛选条 ---------- */
+/* ---------- 顶栏计数（筛选 chip 已移入左侧面板） ---------- */
 function paintFbar(){
   const bar = $('#fbar2');
   bar.hidden = liveItems.length === 0;
   if (!liveItems.length) return;
-  const rows = [
-    { id:'frowCat',   key:'cat',   limit:6 },
-    { id:'frowStyle', key:'style', limit:10 },
-    { id:'frowSize',  key:'size',  limit:4 },
-    { id:'frowFam',   key:'fam',   limit:7 },
-  ];
-  rows.forEach(r=>{
-    const box = $('#'+r.id); if (!box) return;
-    // 保留 label，清掉其余 chip
-    [...box.querySelectorAll('.fchip')].forEach(e=>e.remove());
-    const cnt = countBy(r.key);
-    let keys = Object.keys(cnt);
-    if (r.key==='size') keys.sort((a,b)=>(SIZE_ORDER[a]||9)-(SIZE_ORDER[b]||9));
-    else if (r.key==='fam') keys.sort((a,b)=>(Object.keys(FAM_SWATCH).indexOf(a))-(Object.keys(FAM_SWATCH).indexOf(b)));
-    else keys.sort((a,b)=>cnt[b]-cnt[a]);
-    keys = keys.slice(0, r.limit);
-    keys.forEach(k=>{
-      const b = document.createElement('button');
-      b.type='button';
-      b.className = 'fchip' + (F[r.key].has(k)?' on':'');
-      const sw = r.key==='fam' ? `<span class="sw" style="background:${FAM_SWATCH[k]||'#ccc'}"></span>` : '';
-      b.innerHTML = sw + esc(k) + `<span class="c">${cnt[k]}</span>`;
-      b.onclick = ()=>{ if(F[r.key].has(k)) F[r.key].delete(k); else F[r.key].add(k); refresh(); };
-      box.appendChild(b);
-    });
-  });
   const total = liveItems.length, shown = visibleItems().length;
-  $('#fCount').textContent = shown === total ? `${total} 款产品` : `${shown} / ${total} 款`;
+  const el = $('#fCount'); if (el) el.textContent = shown === total ? `${total} 款产品` : `${shown} / ${total} 款`;
 }
 
 /* ---------- 已选条件回显（可单个移除） ---------- */
@@ -2958,7 +3018,7 @@ function openVPanel(card){
     const c=[...$('#grid').children].find(x=>x._card===card);
     const v=vs[Number(el.dataset.i)];
     if(c && v){
-      const ci=c.querySelector(':scope > img');ci.onerror=(function(o){return function(){this.onerror=null;this.src=o}})(v.image);ci.src=thumb(v.image);
+      const ci=c.querySelector('.pcimg > img');ci.onerror=(function(o){return function(){this.onerror=null;this.src=o}})(v.image);ci.src=thumb(v.image);
       c.querySelectorAll('.vsw').forEach(x=>x.classList.remove('on'));
       const on=c.querySelector('.vsw[data-i="'+el.dataset.i+'"]');
       if(on) on.classList.add('on');
