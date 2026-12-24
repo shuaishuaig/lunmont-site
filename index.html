@@ -4732,8 +4732,7 @@ const cxSeq = { n: 0 };
 function anchorEl(){ return $('#editBar') || document.body; }
 
 function newLayout(){
-  // 2026-12-24 用户拍板：默认隐藏首屏 hero，进入直接是产品区（布局面板可随时打开）
-  return { v:1, order: LAY_DEFAULT_ORDER.slice(), hidden: ['hero'], custom: {} };
+  return { v:1, order: LAY_DEFAULT_ORDER.slice(), hidden: [], custom: {} };
 }
 function cloneLayout(o){ try { return JSON.parse(JSON.stringify(o)); } catch(e){ return newLayout(); } }
 
