@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<!-- build-tag: 2026-12-07 perf-thumb-webp -->
+<!-- build-tag: 2026-12-24 shop-i18n-en -->
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Hair Clips & Hair Accessories Manufacturer | LUNMONT</title>
 <meta name="description" content="LUNMONT is a Yiwu hair clip and hair accessories manufacturer offering acetate clips, claw clips and custom wholesale orders with low MOQ. Request a quote today.">
@@ -1481,6 +1481,8 @@ async function switchDisplayLang(l){
   paintLang();
   const seq = ++contentLoadSeq;
   await loadContent(seq);
+  // 2026-12-24 商城 chrome/卡片随语言重绘（营销文案由 loadContent 处理）
+  try{ if(typeof liveItems!=='undefined' && liveItems.length) refresh(); }catch(e){}
 }
 $('#langSelect').addEventListener('change', e=>{ switchDisplayLang(e.target.value); });
 $('#editLang').addEventListener('change', async (e)=>{
@@ -2595,24 +2597,24 @@ function render(items) {
           const pat = v.pattern ? ' pat':'';
           // 有显式颜色数据 → 纯色/双色圆点；没有（线上绝大多数）→ 用该花色缩略图做圆形背景，绝不空灰
           if (v.color) {
-            return `<button class="vsw dot${pat}${on}" data-i="${i}" title="${esc(v.label||v.color||'')}"
+            return `<button class="vsw dot${pat}${on}" data-i="${i}" title="${esc(shopVLabel(v)||v.color||'')}"
               style="--c1:${esc(v.color)};--c2:${esc(v.color2||v.color)}"><span></span></button>`;
           }
-          return `<button class="vsw dotimg${on}" data-i="${i}" title="${esc(v.label||v.sku||'')}">
+          return `<button class="vsw dotimg${on}" data-i="${i}" title="${esc(shopVLabel(v))}">
             <img src="${esc(thumb(v.image))}" alt="" loading="lazy" decoding="async" onerror="${esc(thumbFallback(v.image))}"></button>`;
         }
-        return `<button class="vsw${i===0?' on':''}" data-i="${i}" title="${esc(v.label||v.color||'')}">
-          <img src="${esc(thumb(v.image))}" alt="${esc(v.label||'')}" loading="lazy" decoding="async" onerror="${esc(thumbFallback(v.image))}"></button>`;
+        return `<button class="vsw${i===0?' on':''}" data-i="${i}" title="${esc(shopVLabel(v)||v.color||'')}">
+          <img src="${esc(thumb(v.image))}" alt="${esc(shopVLabel(v))}" loading="lazy" decoding="async" onerror="${esc(thumbFallback(v.image))}"></button>`;
       }).join('');
       strip = `<div class="pcthumbs">${sws}${extra>0?`<button class="vmore" data-more="1">+${extra}</button>`:''}</div>`;
     }
     // 角标：尺寸（有才显示）+ 款式（最多 2 个），让筛选结果一眼可核对
     const badges = [];
-    if (it.size) badges.push(it.size);
-    (it.styles||[]).slice(0,2).forEach(s=>badges.push(s));
+    if (it.size) badges.push(facetVal(it.size));
+    (it.styles||[]).slice(0,2).forEach(s=>badges.push(facetVal(s)));
     const tagHtml = badges.length ? `<div class="tags">${badges.map(t=>`<span>${esc(t)}</span>`).join('')}</div>` : '';
     // 副标题：品类 · 材质 · N 款花色
-    const sub = [it.category||'', it.material||'', vs.length>1?vs.length+' 款花色':'']
+    const sub = [facetVal(it.category||''), facetVal(it.material||''), vs.length>1?vs.length+' '+shopT('款花色'):'']
       .filter(Boolean).join(' · ');
     const pv = Number(it.price||0);
     // 批发客看到的价格已被服务端换成 price_wholesale（card.tier==='wholesale'），
@@ -2625,9 +2627,9 @@ function render(items) {
     else if (Number(it.low_stock) > 0 && Number(it.low_stock) <= 10) stockNote = '<div class="stockbar sans" style="color:#c98a1b">Only '+it.low_stock+' left</div>';
     const moqNote = (it.moq && it.moq > 1) ? '<div class="stockbar sans" style="color:#7d7770">MOQ '+it.moq+' pcs</div>' : '';
     const priceHtml = editMode ? '' : (pv>0
-      ? `<div class="pcprice sans">${disp(pv)}<i>${curTag()}${isWhole?' 批发':it.tier==='custom'?'':''}</i></div>`
-      : `<div class="pcprice sans">询价<i>INQ</i></div>`);
-    const matTag = it.material ? `<div class="mat">${esc(it.material)}</div>` : '';
+      ? `<div class="pcprice sans">${disp(pv)}<i>${curTag()}${isWhole?' '+shopT('批发'):it.tier==='custom'?'':''}</i></div>`
+      : `<div class="pcprice sans">${shopT('询价')}<i>INQ</i></div>`);
+    const matTag = it.material ? `<div class="mat">${esc(facetVal(it.material))}</div>` : '';
     const skuTxt = esc(String(it.sku || (it.variants && it.variants[0] && it.variants[0].sku) || ''));
     el.innerHTML = `<div class="pcimg"><img src="${esc(thumb(lead.image||it.image))}" alt="${esc(it.name)}" loading="lazy" decoding="async" onerror="${esc(thumbFallback(lead.image||it.image))}"${soldOut?' style="filter:grayscale(.9);opacity:.55"':''}>
       ${matTag}
@@ -2636,8 +2638,8 @@ function render(items) {
       </div>
       ${strip}
       <div class="pcinfo">
-      <div class="pcname">${esc(it.baseName||it.name)}</div>
-      <div class="pcmeta"><span class="pcs">${skuTxt}${vs.length>1?' · '+vs.length+' 款花色':''}</span><span class="pclink">查看规格 ›</span></div>
+      <div class="pcname">${esc(shopName(it))}</div>
+      <div class="pcmeta"><span class="pcs">${skuTxt}${vs.length>1?' · '+vs.length+' '+shopT('款花色'):''}</span><span class="pclink">${shopT('查看规格 ›')}</span></div>
       ${stockNote||moqNote?'<div class="pcnote sans">'+[stockNote,moqNote].filter(Boolean).join('')+'</div>':''}
       </div>
       ${editMode && !String(it.id).startsWith('d') ? '<button class="pen sans" data-id="'+esc(it.id)+'">改信息</button><button class="opsb sans" data-id="'+esc(it.id)+'" title="MOQ / 库存 / 定时上下架 / 画廊">📦 运营</button><button class="del sans" data-id="'+esc(it.id)+'">删除</button>':''}`;
@@ -2881,8 +2883,8 @@ function visibleItems(){
   let list = liveItems.filter(matchF);
   const q = searchQ.trim().toLowerCase();
   // 搜索覆盖卡名 + 全部 SKU + 花色名 + 款式标签，否则搜「条纹」搜不到
-  const hay = x => [x.name, x.sku, x.material, x.size, (x.styles||[]).join(' '),
-                    ...(x.variants||[]).map(v=>[v.sku,v.label,v.color].join(' '))]
+  const hay = x => [x.name, x.nameEn, x.sku, x.material, x.size, (x.styles||[]).join(' '),
+                    ...(x.variants||[]).map(v=>[v.sku,v.label,v.color,v.nameEn].join(' '))]
     .map(t=>String(t||'').toLowerCase()).join(' ');
   if(q) list = list.filter(x=>hay(x).indexOf(q)>=0);
   const nv = x => (x.variants || []).length;
@@ -2913,6 +2915,73 @@ function countBy(field){
 }
 
 /* ---------- 左侧两级筛选面板（一级=维度行，展开二级=选项） ---------- */
+/* 2026-12-24 商城 UI 多语言层：修复「切到 English 仍全是中文」。
+   策略（与项目铁律一致：独立站以英文为主）：displayLang==='zh' 显示中文，
+   其余全部语言显示英文；商品名走 D1 product_seo.name_en（后端已 join 到
+   card.nameEn / variant.nameEn），缺英文名回落中文原名。
+   词表只覆盖商城 chrome（筛选/排序/卡片/登录等），营销文案仍由 D1 content 驱动。 */
+const SHOP_EN = {
+  '筛选 / FILTER':'Filter', '清除全部筛选':'Clear all', '品类':'Category', '材质':'Material',
+  '产品类型':'Type', '款式元素':'Style', '色系':'Color family', '规格':'Spec', '价格':'Price', '尺寸':'Size',
+  '查看规格 ›':'View specs ›', '查看规格':'View specs', '款花色':'colors', '款产品':'products', '款':'items',
+  '询价':'Inquire', '批发':'Wholesale', '有报价':'Priced', '询价中':'Inquire', '套装(≥5花色)':'Set (5+ colors)',
+  '小套装(2-4花色)':'Set (2-4 colors)', '单花色':'Single', '缩略图':'Thumbs', '色点':'Dots', '悬停放大':'Hover zoom',
+  '花色显示方式：缩略图 / 色点':'Color display: thumbnails / dots', '鼠标悬停放大产品图':'Zoom product image on hover',
+  '搜索产品 / SKU / 花色':'Search product / SKU / color', '推荐排序':'Recommended', '最新上架':'Newest',
+  '花色最多':'Most colors', '名称 A-Z':'Name A-Z', '按分类':'By category', '按尺寸':'By size',
+  '登录':'Sign in', '账户':'Account', '双击退出登录':'Double-click to sign out', '全部清除 ×':'Clear all ×',
+  '加入购物车':'Add to cart',
+  '移除':'Remove', '项':'items', '邮件询价':'Email inquiry', '该商品未定价，请用「询盘」询价':'This item is unpriced — use the inquiry form',
+};
+/* 筛选桶值（品类/材质/类型/款式/规格/价格/尺寸/色系）中英对照 */
+const FACET_EN = {
+  '醋酸发夹':'Acetate clips','其他':'Other','珍珠系列':'Pearl series','流行配饰':'Trendy accessories',
+  '经典发夹':'Classic clips','金属抓夹':'Metal claw clips','醋酸/板材':'Acetate','合金/金属':'Alloy / Metal',
+  '亚克力/树脂':'Acrylic / Resin','塑料/PS':'Plastic / PS','布艺/纱':'Fabric / Mesh','珍珠/水钻':'Pearl / Rhinestone',
+  '其他材质':'Other material','抓夹/鲨鱼夹':'Claw clips','BB夹/刘海夹':'Snap / fringe clips','弹簧夹':'Spring clips',
+  '发圈/大肠圈':'Scrunchies / ties','发箍/顶夹':'Headbands','耳饰':'Earrings','套装':'Sets',
+  '蝴蝶结':'Bow','水钻/镶钻':'Rhinestone','花朵':'Floral','星星':'Star','格纹/条纹':'Plaid / Stripe',
+  '波点':'Polka dot','动物':'Animal','流苏/链条':'Tassel / Chain','豹纹':'Leopard','渐变/晕染':'Ombre','爱心':'Heart',
+  '迷你':'Mini','小号':'Small','中号':'Medium','大号':'Large',
+  '红系':'Red','粉系':'Pink','橙系':'Orange','黄系':'Yellow','绿系':'Green','青系':'Teal','蓝系':'Blue',
+  '紫系':'Purple','棕色系':'Brown','灰色系':'Grey','白色系':'White','黑色系':'Black','多彩系':'Multicolor',
+};
+function facetVal(v){
+  try{ if(displayLang === 'zh' || displayLang === 'zh-CN') return v; }catch(e){}
+  return FACET_EN[v] || v;
+}
+function shopT(zh){
+  try{ if(displayLang === 'zh' || displayLang === 'zh-CN') return zh; }catch(e){}
+  return SHOP_EN[zh] || zh;
+}
+/* 商品卡名：中文模式用原名，其它模式优先英文名 */
+function shopName(it){
+  try{ if(displayLang === 'zh' || displayLang === 'zh-CN') return it && it.name || ''; }catch(e){}
+  return (it && (it.nameEn || it.baseName)) || (it && it.name) || '';
+}
+/* 花色标签：非中文模式优先该 SKU 的英文名（后端 join product_seo.name_en） */
+function shopVLabel(v){
+  if(!v) return '';
+  try{ if(displayLang === 'zh' || displayLang === 'zh-CN') return v.label || v.sku || ''; }catch(e){}
+  return v.nameEn || v.label || v.sku || '';
+}
+/* 静态商城 chrome（搜索框占位、排序下拉、视图/缩放按钮、登录）随语言重绘。
+   原始中文存 data-zh，避免二次翻译。 */
+function paintShopChrome(){
+  const sb=$('#searchBox');
+  if(sb){ const z=sb.dataset.zh||sb.getAttribute('placeholder')||''; sb.dataset.zh=z; sb.setAttribute('placeholder',shopT(z)); }
+  const ss=$('#sortSel');
+  if(ss) Array.prototype.forEach.call(ss.options,o=>{ const z=o.dataset.zh||o.textContent; o.dataset.zh=z; o.textContent=shopT(z); });
+  document.querySelectorAll('#vModeSwitch button').forEach(b=>{ const z=b.dataset.zh||b.textContent; b.dataset.zh=z; b.textContent=shopT(z); });
+  const zt=$('#zoomToggle');
+  if(zt){ const span=zt.querySelector('.dot'); zt.dataset.zh='悬停放大'; zt.textContent=shopT('悬停放大'); if(span) zt.insertBefore(span,zt.firstChild); }
+  const vc=$('#vModeSwitch'); if(vc){ const z=vc.dataset.zh||vc.getAttribute('title')||''; vc.dataset.zh=z; vc.setAttribute('title',shopT(z)); }
+  const ztb=$('#zoomToggle'); if(ztb){ const z=ztb.dataset.zht||ztb.getAttribute('title')||''; ztb.dataset.zht=z; ztb.setAttribute('title',shopT(z)); }
+  const na=$('#navAccount');
+  if(na && !me){ const txt=(na.childNodes[0]&&na.childNodes[0].nodeType===3)?na.childNodes[0]:null; if(txt){ txt.nodeValue=shopT('登录')+' '; } }
+  const lm=$('#lbMail');
+  if(lm){ const z=lm.dataset.zh||lm.textContent; lm.dataset.zh='邮件询价'; lm.textContent=shopT('邮件询价'); }
+}
 const DIM_ORDER = [
   { key:'cat',   title:'品类' },
   { key:'mat',   title:'材质' },
@@ -2937,7 +3006,7 @@ function paintTree(){
   if (!liveItems.length){ tree.hidden = true; $('#catwrap').classList.add('noside'); return; }
   tree.hidden = false; $('#catwrap').classList.remove('noside');
 
-  let html = '<p class="ct-title">筛选 / FILTER</p>';
+  let html = '<p class="ct-title">'+shopT('筛选 / FILTER')+'</p>';
   for (const g of DIM_ORDER){
     const cnt = countBy(g.key);
     let keys = Object.keys(cnt);
@@ -2949,7 +3018,7 @@ function paintTree(){
     const sumTxt = sel.length ? (sel.length<=2 ? sel.join('、') : sel.length+' 项') : '';
     html += `<div class="ct-dim${open?' open':''}" data-g="${g.key}">
       <button type="button" class="ct-dimh" aria-expanded="${open?'true':'false'}">
-        <span class="ct-dimn">${g.title}</span>
+        <span class="ct-dimn">${shopT(g.title)}</span>
         ${sumTxt?`<span class="ct-dimsel">${esc(sumTxt)}</span>`:''}
         <i>▾</i></button>
       <div class="ct-sub">`;
@@ -2958,14 +3027,14 @@ function paintTree(){
       const sw = g.key==='fam'
         ? `<span class="sw" style="background:${FAM_SWATCH[k]||'#ccc'}"></span>` : '';
       const btn = `<button type="button" class="ct-item${on}" data-g="${g.key}" data-v="${esc(k)}">
-        <span>${sw}${esc(k)}</span><span class="n">${cnt[k]}</span></button>`;
+        <span>${sw}${esc(facetVal(k))}</span><span class="n">${cnt[k]}</span></button>`;
       const lp = (g.key==='cat' && !editMode && CAT_LANDING[k])
         ? `<a class="ct-lp" href="${esc(CAT_LANDING[k].path)}" title="SEO 落地页 ${esc(CAT_LANDING[k].en)}">↗</a>` : '';
       html += lp ? '<span class="ct-wrap">' + btn + lp + '</span>' : btn;
     });
     html += `</div></div>`;
   }
-  html += `<button type="button" class="ct-clear" id="ctClear">清除全部筛选</button>`;
+  html += `<button type="button" class="ct-clear" id="ctClear">${shopT('清除全部筛选')}</button>`;
   tree.innerHTML = html;
 
   // 铁律：innerHTML 重建后事件绑定必须写在此函数末尾
@@ -2989,7 +3058,7 @@ function paintFbar(){
   bar.hidden = liveItems.length === 0;
   if (!liveItems.length) return;
   const total = liveItems.length, shown = visibleItems().length;
-  const el = $('#fCount'); if (el) el.textContent = shown === total ? `${total} 款产品` : `${shown} / ${total} 款`;
+  const el = $('#fCount'); if (el) el.textContent = shown === total ? `${total} ${shopT('款产品')}` : `${shown} / ${total}`;
 }
 
 /* ---------- 已选条件回显（可单个移除） ---------- */
@@ -3000,9 +3069,9 @@ function paintActive(){
   if (!tags.length){ box.hidden = true; box.innerHTML=''; return; }
   box.hidden = false;
   box.innerHTML = tags.map(([k,v])=>
-    `<span class="ftag">${F_LABEL[k]}：<b>${esc(v)}</b>
-      <button type="button" data-g="${k}" data-v="${esc(v)}" title="移除">×</button></span>`).join('')
-    + `<span class="ftag" style="background:#e8ded0;cursor:pointer" id="fClearAll">全部清除 ×</span>`;
+    `<span class="ftag">${shopT(F_LABEL[k])}：<b>${esc(facetVal(v))}</b>
+      <button type="button" data-g="${k}" data-v="${esc(v)}" title="${shopT('移除')}">×</button></span>`).join('')
+    + `<span class="ftag" style="background:#e8ded0;cursor:pointer" id="fClearAll">${shopT('全部清除 ×')}</span>`;
   box.querySelectorAll('.ftag button').forEach(b=>b.onclick=()=>{
     F[b.dataset.g].delete(b.dataset.v); refresh();
   });
@@ -3015,17 +3084,17 @@ function clearFilters(){
 }
 /* 三处 UI 一起刷新再重绘网格 */
 function refresh(){
-  paintTree(); paintFbar(); paintActive();
+  paintShopChrome(); paintTree(); paintFbar(); paintActive();
   render(visibleItems());
 }
 /* ---- 全部花色面板：一个产品的所有 SKU ---- */
 function openVPanel(card){
   const vs = card.variants || [];
-  $('#vpTitle').textContent = card.name || '';
-  $('#vpCount').textContent = vs.length + ' 款花色 / colors';
+  $('#vpTitle').textContent = shopName(card) || '';
+  $('#vpCount').textContent = vs.length + ' ' + shopT('款花色') + ' / colors';
   $('#vpGrid').innerHTML = vs.map((v,i)=>`<div class="vpanel-item" data-i="${i}">
-      <div class="im"><img src="${esc(thumb(v.image))}" alt="${esc(v.label||'')}" loading="lazy" decoding="async" onerror="${esc(thumbFallback(v.image))}"></div>
-      <p>${esc(v.label||v.sku||'')}</p></div>`).join('');
+      <div class="im"><img src="${esc(thumb(v.image))}" alt="${esc(shopVLabel(v))}" loading="lazy" decoding="async" onerror="${esc(thumbFallback(v.image))}"></div>
+      <p>${esc(shopVLabel(v))}</p></div>`).join('');
   $('#vpGrid').querySelectorAll('.vpanel-item').forEach(el=>el.onclick=()=>{
     const c=[...$('#grid').children].find(x=>x._card===card);
     const v=vs[Number(el.dataset.i)];
@@ -3048,14 +3117,14 @@ document.querySelectorAll('#vModeSwitch button').forEach(b=>b.onclick=()=>{
 
 function openLightbox(it){
   $('#lightbox')._it = it;
-  $('#lbImg').src=it.image; $('#lbImg').alt=it.name||'';
-  $('#lbName').textContent=it.name||'';
-  $('#lbCat').textContent=(it.category||'')+(it.sku?(' · '+it.sku):'')+(Number(it.price||0)>0?(' · '+disp(it.price)+' '+curTag()):'');
+  $('#lbImg').src=it.image; $('#lbImg').alt=shopName(it)||'';
+  $('#lbName').textContent=shopName(it)||'';
+  $('#lbCat').textContent=(facetVal(it.category||''))+(it.sku?(' · '+it.sku):'')+(Number(it.price||0)>0?(' · '+disp(it.price)+' '+curTag()):'');
   const lbCartBtn=$('#lbCart');
   if(lbCartBtn){
     const pv=Number(it.price||0);
     lbCartBtn.hidden = editMode || !(pv>0) || !(it.id && !String(it.id).startsWith('d'));
-    lbCartBtn.textContent = pv>0 ? ('加入购物车 · '+disp(pv)) : '加入购物车';
+    lbCartBtn.textContent = pv>0 ? (shopT('加入购物车')+' · '+disp(pv)) : shopT('加入购物车');
     lbCartBtn.onclick=()=>{ cartAdd(it); $('#lightbox').hidden=true; document.body.style.overflow=''; cartOpen(true); };
   }
   const mailNode = document.querySelector('[data-content-key="contact_email"]');
@@ -3772,9 +3841,9 @@ $('#regForm').onsubmit=async e=>{
 function afterAuth(){
   const a=$('#navAccount');
   // 徽章必须重建在同一处：textContent 会把 #cartBadge 抹掉
-  if(me){ a.textContent=''; a.appendChild(document.createTextNode((me.name||me.email||'账户')+' '));
-    a.title='双击退出登录'; }
-  else { a.textContent='登录 '; }
+  if(me){ a.textContent=''; a.appendChild(document.createTextNode((me.name||me.email||shopT('账户'))+' '));
+    a.title=shopT('双击退出登录'); }
+  else { a.textContent=shopT('登录')+' '; }
   const b=document.createElement('span'); b.className='cart-badge'; b.id='cartBadge';
   b.onclick=e=>{ e.preventDefault(); cartOpen(true); };
   a.appendChild(b);
