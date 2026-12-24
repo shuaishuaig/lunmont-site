@@ -4336,19 +4336,19 @@ export default {
       }
     }
 
-    // —— K5 拍立得：访客可读，管理模式可改（存 settings.snaps，JSON 数组 ≤4 张）
+    // —— K5 拍立得：访客可读，管理模式可改（存 settings.snaps，JSON 数组 ≤12 张）
     if (route === '/snaps' && method === 'GET') {
       try {
         const r = await env.DB.prepare("SELECT value FROM settings WHERE key='snaps'").first();
         let snaps = [];
         if (r && r.value) { try { snaps = JSON.parse(r.value); } catch (e) { snaps = []; } }
-        return json({ snaps: Array.isArray(snaps) ? snaps.slice(0, 4) : [] });
+        return json({ snaps: Array.isArray(snaps) ? snaps.slice(0, 12) : [] });
       } catch (e) { return json({ snaps: [] }); }
     }
     if (route === '/snaps' && method === 'POST') {
       let body;
       try { body = await request.json(); } catch { return json({ error: 'invalid json' }, 400); }
-      const list = Array.isArray(body && body.snaps) ? body.snaps.slice(0, 4) : null;
+      const list = Array.isArray(body && body.snaps) ? body.snaps.slice(0, 12) : null;
       if (!list) return json({ error: 'invalid snaps' }, 400);
       for (const s of list) {
         const img = String((s && s.img) || '');
@@ -4361,6 +4361,41 @@ export default {
           "INSERT INTO settings (key, value) VALUES ('snaps', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
         ).bind(JSON.stringify(list)).run();
         return json({ ok: true, count: list.length });
+      } catch (e) {
+        return json({ error: 'save failed', detail: String(e && e.message || e).slice(0, 120) }, 500);
+      }
+    }
+
+    // —— 2026-12-24 拍立得坐标布局：GET 公开（访客首页要应用摆法），POST 已过全局 admin 门禁 ——
+    // 存 settings.snaps_layout：{ v:1, live_random:bool, cards:[{x,y,w,h,rot,z}...] }（百分比坐标）
+    if (route === '/snaps-layout' && method === 'GET') {
+      try {
+        const r = await env.DB.prepare("SELECT value FROM settings WHERE key='snaps_layout'").first();
+        let layout = null;
+        if (r && r.value) { try { layout = JSON.parse(r.value); } catch (e) { layout = null; } }
+        return json({ layout });
+      } catch (e) { return json({ layout: null }); }
+    }
+    if (route === '/snaps-layout' && method === 'POST') {
+      let body;
+      try { body = await request.json(); } catch { return json({ error: 'invalid json' }, 400); }
+      const cards = Array.isArray(body && body.cards) ? body.cards.slice(0, 12) : null;
+      if (!cards) return json({ error: 'cards array required' }, 400);
+      const num = (v, lo, hi, dft) => {
+        const n = Number(v);
+        return (isFinite(n) && n >= lo && n <= hi) ? Math.round(n * 10) / 10 : dft;
+      };
+      const clean = cards.map(c => ({
+        x: num(c && c.x, -5, 105, 0), y: num(c && c.y, -5, 105, 0),
+        w: num(c && c.w, 5, 105, 40), h: num(c && c.h, 5, 105, 44),
+        rot: num(c && c.rot, -15, 15, 0), z: Math.max(1, Math.min(20, Math.round(Number(c && c.z) || 1))),
+      }));
+      const payload = { v: 1, live_random: !!(body && body.live_random), cards: clean };
+      try {
+        await env.DB.prepare(
+          "INSERT INTO settings (key, value) VALUES ('snaps_layout', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+        ).bind(JSON.stringify(payload)).run();
+        return json({ ok: true, count: clean.length });
       } catch (e) {
         return json({ error: 'save failed', detail: String(e && e.message || e).slice(0, 120) }, 500);
       }
