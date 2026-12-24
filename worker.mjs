@@ -2533,6 +2533,21 @@ export default {
       // 定时隐藏的行绝不进访客视图；?flat=1（管理/对账）保留全量便于运营
       const adminFlat = url.searchParams.get('flat') === '1';
       if (!adminFlat) rows = rows.filter(p => !p.ops_hidden);
+      // 2026-12-24 修复「英文模式卡片全中文」：products 表绝不动，英文名从
+      // product_seo.name_en 按 sku join 后挂到行上（nameEn）。查询失败静默跳过，
+      // 前端拿不到 nameEn 时保持旧行为（显示原名）。
+      try {
+        const sr = await env.DB.prepare(
+          "SELECT sku, name_en FROM product_seo WHERE name_en != ''").all();
+        const seoBySku = {};
+        for (const s of (sr.results || [])) {
+          if (s.sku) seoBySku[String(s.sku).toLowerCase()] = s.name_en;
+        }
+        for (const p of rows) {
+          const ne = seoBySku[String(p.sku || '').toLowerCase()];
+          if (ne) p.nameEn = ne;
+        }
+      } catch (e) { /* product_seo 缺表：降级为无英文名 */ }
       const out = { products: rows, grouped: hasVariant, taxonomy: hasTaxonomy };
       // 批发档客户看到的价格换成 price_wholesale（为 0 时保持零售价）。
       // 会话探测失败一律当零售客，绝不因为鉴权异常把批发价漏给访客。
@@ -2559,6 +2574,7 @@ export default {
           let card = byKey.get(key);
           if (!card) {
             card = { key, parent_sku: p.parent_sku || '', id: p.id, name: p.name,
+                     nameEn: p.nameEn || '',
                      category: p.category, image: p.image, sku: p.sku, variants: [],
                      material: p.material || '', size: p.size_type || '',
                      styles: p.styles ? String(p.styles).split(',').filter(Boolean) : [],
@@ -2566,6 +2582,7 @@ export default {
             byKey.set(key, card);
           }
           // 卡级属性散落在各行时，哪行有值就用哪行（分类只写在其中一行也不会丢）
+          if (!card.nameEn && p.nameEn) card.nameEn = p.nameEn;
           if (!card.material && p.material) card.material = p.material;
           if (!card.size && p.size_type) card.size = p.size_type;
           if (!card.family && p.family) card.family = p.family;
@@ -2573,7 +2590,7 @@ export default {
             card.styles = String(p.styles).split(',').filter(Boolean);
           const opx = opsOf(p) || {};
           card.variants.push({
-            id: p.id, sku: p.sku, image: p.image, name: p.name,
+            id: p.id, sku: p.sku, image: p.image, name: p.name, nameEn: p.nameEn || '',
             color: p.color || '', color2: p.color2 || p.color || '',
             pattern: Number(p.pattern || 0) === 1, price: Number(p.price || 0),
             moq: Number(opx.moq || 0) || 0,
