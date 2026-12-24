@@ -76,8 +76,8 @@
   .card .mat{position:absolute;left:8px;top:8px;background:rgba(15,14,12,.72);color:#fff;font-size:11px;padding:3px 9px;border-radius:4px;letter-spacing:.04em;z-index:2;max-width:56%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .card .pcprice{position:absolute;left:8px;bottom:8px;background:rgba(15,14,12,.72);color:#fff;font-size:12.5px;padding:4px 10px;border-radius:4px;z-index:2;letter-spacing:.04em}
   .card .pcprice i{font-style:normal;font-size:10px;color:#e8c9a0;margin-left:5px}
-  .card .pcthumbs{display:flex;align-items:center;gap:5px;padding:9px 10px 2px}
-  .card .pcinfo{padding:7px 12px 12px}
+  .card .pcthumbs{display:flex;align-items:center;gap:5px;padding:10px 10px 2px;position:relative;z-index:3;overflow:visible}
+  .card .pcinfo{padding:14px 12px 12px}
   .card .pcname{font-size:14px;line-height:1.45;height:40px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;letter-spacing:.02em}
   .card .pcmeta{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-top:6px}
   .card .pcs{font-size:11px;color:#9a918a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -85,10 +85,12 @@
   .card .pcnote{font-size:11px;margin-top:4px}
   body.hide-names .card .pcname,body.hide-names .card .tags{display:none}
   /* ---- 变体（花色）条：一张卡 = 一个产品，卡内切换 SKU ---- */
-  .card .vsw{flex:0 0 auto;width:30px;height:30px;border-radius:5px;border:1px solid #e7e1d8;
-    background:#f4efe7;padding:0;cursor:pointer;overflow:hidden;transition:transform .2s,box-shadow .2s}
+  .card .vsw{flex:0 0 auto;width:38px;height:38px;border-radius:50%;border:1px solid #e7e1d8;
+    background:#f4efe7;padding:0;cursor:pointer;overflow:hidden;position:relative;z-index:1;
+    transform-origin:50% 0;transition:transform .18s ease,box-shadow .18s ease}
   .card .vsw img{width:100%;height:100%;object-fit:cover;display:block;transition:none;transform:none!important}
-  .card .vsw:hover{transform:translateY(-2px)}
+  /* 2026-12-24 圆框 + hover 向下放大：origin 在顶部，放大只向名称区展开，不遮主图 */
+  .card .vsw:hover{transform:scale(1.55);box-shadow:0 4px 12px rgba(15,14,12,.28),0 0 0 2px #fffdf9,0 0 0 3px #c08b72;z-index:5}
   .card .vsw.on{border:2px solid #c08b72}
   .card .vsw.dotimg{border-radius:50%;overflow:hidden;border:1px solid #e7e1d8;background:#f4efe7}
   .card .vsw.dotimg.on{border:2px solid #c08b72}
@@ -2572,11 +2574,11 @@ function render(items) {
     const el=document.createElement('div'); el.className='card';
     el.dataset.pid=esc(String(it.id));
     const vs = it.variants || [];
-    const show = vs.slice(0,6);
+    const show = vs.slice(0,5);   // 38px 圆框：窄卡一行最多稳放 5 个，多余进「+N」弹层
     const extra = vs.length - show.length;
     const lead = vs[0] || it;
     let strip='';
-    if (vs.length > 1) {
+    if (vs.length >= 1) {   // 2026-12-24：单 SKU 也显示圆框缩略条，全场卡片格式统一
       const sws = show.map((v,i)=>{
         if (vMode==='dot') {
           const on = i===0 ? ' on':'';
