@@ -88,10 +88,10 @@
   /* ---- 变体（花色）条：一张卡 = 一个产品，卡内切换 SKU ---- */
   .card .vsw{flex:0 0 auto;width:38px;height:38px;border-radius:50%;border:1px solid #e7e1d8;
     background:#f4efe7;padding:0;cursor:pointer;overflow:hidden;position:relative;z-index:1;
-    transform-origin:50% 0;transition:transform .18s ease,box-shadow .18s ease}
+    transform-origin:50% 35%;transition:transform .18s ease,box-shadow .18s ease}
   .card .vsw img{width:100%;height:100%;object-fit:cover;display:block;transition:none;transform:none!important}
-  /* 2026-12-24 圆框 + hover 向下放大：origin 在顶部，放大只向名称区展开，不遮主图 */
-  .card .vsw:hover{transform:scale(1.55);box-shadow:0 4px 12px rgba(15,14,12,.28),0 0 0 2px #fffdf9,0 0 0 3px #c08b72;z-index:5}
+  /* 2026-12-24 圆框 hover 放大：允许上探轻遮主图下缘约1/3，看清花色细节 */
+  .card .vsw:hover{transform:scale(1.9);box-shadow:0 6px 16px rgba(15,14,12,.35),0 0 0 2px #fffdf9,0 0 0 3px #c08b72;z-index:5}
   .card .vsw.on{border:2px solid #c08b72}
   .card .vsw.dotimg{border-radius:50%;overflow:hidden;border:1px solid #e7e1d8;background:#f4efe7}
   .card .vsw.dotimg.on{border:2px solid #c08b72}
