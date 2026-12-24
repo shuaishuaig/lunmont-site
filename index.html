@@ -59,7 +59,7 @@
   .hero .cap p{margin-top:16px;font-size:15px;letter-spacing:.06em;color:#efe9df}
   .hero .cap a{display:inline-block;margin-top:30px;padding:13px 40px;border:1px solid #fff;color:#fff;text-decoration:none;font-size:13px;letter-spacing:.3em;transition:.25s;cursor:pointer}
   .hero .cap a:hover{background:#2e2119;color:var(--ink)}
-  .stats{display:flex;justify-content:center;gap:8vw;flex-wrap:wrap;padding:64px 6vw;text-align:center}
+  .stats{display:flex;justify-content:center;gap:8vw;flex-wrap:wrap;padding:34px 6vw;text-align:center}
   .stats b{display:block;font-size:28px;font-weight:600;color:var(--accent)}
   .stats i{font-style:normal;font-size:13px;color:var(--muted);letter-spacing:.2em}
   section{padding:8vh 6vw}
@@ -91,7 +91,7 @@
     transform-origin:50% 35%;transition:transform .18s ease,box-shadow .18s ease}
   .card .vsw img{width:100%;height:100%;object-fit:cover;display:block;transition:none;transform:none!important}
   /* 2026-12-24 圆框 hover 放大：允许上探轻遮主图下缘约1/3，看清花色细节 */
-  .card .vsw:hover{transform:scale(1.9);box-shadow:0 6px 16px rgba(15,14,12,.35),0 0 0 2px #fffdf9,0 0 0 3px #c08b72;z-index:5}
+  .card .vsw:hover{transform:scale(2.6);box-shadow:0 8px 22px rgba(15,14,12,.4),0 0 0 2px #fffdf9,0 0 0 3px #c08b72;z-index:6}
   .card .vsw.on{border:2px solid #c08b72}
   .card .vsw.dotimg{border-radius:50%;overflow:hidden;border:1px solid #e7e1d8;background:#f4efe7}
   .card .vsw.dotimg.on{border:2px solid #c08b72}
@@ -583,11 +583,11 @@ footer,.foot-links a{color:#9c8577}
 .lang-switch button:hover{color:var(--ink);border-color:var(--ink)}
 
 /* ---- K5 拍立得模式：后台配了 snaps 即启用，否则保持整屏大图 ---- */
-body.has-snaps .hero{display:grid;grid-template-columns:1.08fr .92fr;align-items:center;height:auto;min-height:660px;padding:110px 6vw 72px;gap:40px}
+body.has-snaps .hero{display:grid;grid-template-columns:1.08fr .92fr;align-items:center;height:auto;min-height:0;padding:104px 6vw 44px;gap:40px}
 body.has-snaps .hero>img#heroImg,body.has-snaps .hero .veil{display:none}
 body.has-snaps .hero .cap{position:static;max-width:640px}
 body.has-snaps .hero .cap h1{font-size:clamp(28px,3vw,40px);line-height:1.32}
-.snaps{position:relative;height:clamp(340px,34vw,470px)}
+.snaps{position:relative;height:clamp(320px,30vw,430px)}
 .snap{position:absolute;background:#fffdf9;padding:10px 10px 32px;box-shadow:0 30px 60px -26px rgba(0,0,0,.85);box-sizing:border-box}
 .snap img{display:block;width:100%;height:100%;object-fit:cover}
 .snap span{position:absolute;left:12px;bottom:9px;font-size:9px;letter-spacing:.2em;text-transform:uppercase;color:#8d7668;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:calc(100% - 24px)}
