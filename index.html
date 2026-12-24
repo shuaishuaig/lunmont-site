@@ -1011,6 +1011,7 @@ body.has-snaps .hero .cap h1{font-size:clamp(28px,3vw,40px);line-height:1.32}
   </div>
 </nav>
 
+<script>if('scrollRestoration' in history) history.scrollRestoration='manual';</script>
 <div class="hero" data-block="hero" data-block-label="首屏">
   <img id="heroImg" src="assets/brand-hero.jpg" alt="LUNMONT acetate hair clips and accessories wholesale" width="1400" height="1000" fetchpriority="high" onerror="this.onerror=null;this.src='assets/products/accessories/TJ901.jpg'">
   <div class="veil"></div>
@@ -4731,7 +4732,8 @@ const cxSeq = { n: 0 };
 function anchorEl(){ return $('#editBar') || document.body; }
 
 function newLayout(){
-  return { v:1, order: LAY_DEFAULT_ORDER.slice(), hidden: [], custom: {} };
+  // 2026-12-24 用户拍板：默认隐藏首屏 hero，进入直接是产品区（布局面板可随时打开）
+  return { v:1, order: LAY_DEFAULT_ORDER.slice(), hidden: ['hero'], custom: {} };
 }
 function cloneLayout(o){ try { return JSON.parse(JSON.stringify(o)); } catch(e){ return newLayout(); } }
 
@@ -5032,6 +5034,8 @@ function exitLayoutAdmin(){
 async function bootLayout(){
   await loadLayout();
   applyLayout(liveLayout || newLayout());
+  // 2026-12-24：区块重排会改变文档高度，浏览器可能把视口停在底部；无锚点时强制回顶
+  if(!location.hash){ try{ window.scrollTo(0,0); }catch(e){} }
 }
 bootLayout();
 // 管理态若已存在（?admin=1 自动进入），enterEditMode 会再调 enterLayoutAdmin
