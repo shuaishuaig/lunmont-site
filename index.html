@@ -597,12 +597,13 @@ body.has-snaps .hero .cap h1{font-size:clamp(28px,3vw,40px);line-height:1.32}
   .snap{padding:7px 7px 22px}
 }
 
-/* ---- 2026-12-24 用户拍板：hero 只留文案，去掉背景大图与拍立得拼贴 ---- */
-.hero>img#heroImg,.hero .veil,.snaps{display:none!important}
-.hero,body.has-snaps .hero{display:block;height:auto;min-height:0;padding:112px 6vw 64px}
-.hero .cap,body.has-snaps .hero .cap{position:static;max-width:860px}
-.hero .cap h1,body.has-snaps .hero .cap h1{text-shadow:none}
-@media(max-width:860px){.hero,body.has-snaps .hero{padding:96px 6vw 44px}}
+/* ---- 2026-12-24 用户拍板：hero 去掉背景大图，保留文案 + 拍立得拼贴 ---- */
+.hero>img#heroImg,.hero .veil{display:none!important}
+/* 有 snaps 时走原 K5 双栏布局（右列拼贴保留）；无 snaps 时纯文案自适应块 */
+body:not(.has-snaps) .hero{display:block;height:auto;min-height:0;padding:112px 6vw 64px}
+body:not(.has-snaps) .hero .cap{position:static;max-width:860px}
+body:not(.has-snaps) .hero .cap h1{text-shadow:none}
+@media(max-width:860px){body:not(.has-snaps) .hero{padding:96px 6vw 44px}}
 
 /* ================= 2026-11-26 区块布局：自定义区块 + 布局面板 ================= */
 .cx-cta{background:#241a15;color:var(--ink);padding:9vh 6vw;text-align:center}
