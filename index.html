@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<!-- build-tag: 2026-12-24 shop-i18n-en -->
+<!-- build-tag: 2026-12-25 snap-wider -->
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Hair Clips & Hair Accessories Manufacturer | LUNMONT</title>
 <meta name="description" content="LUNMONT is a Yiwu hair clip and hair accessories manufacturer offering acetate clips, claw clips and custom wholesale orders with low MOQ. Request a quote today.">
@@ -583,17 +583,19 @@ footer,.foot-links a{color:#9c8577}
 .lang-switch button:hover{color:var(--ink);border-color:var(--ink)}
 
 /* ---- K5 拍立得模式：后台配了 snaps 即启用，否则保持整屏大图 ---- */
-body.has-snaps .hero{display:grid;grid-template-columns:1.08fr .92fr;align-items:center;height:auto;min-height:0;padding:104px 6vw 44px;gap:40px}
+body.has-snaps .hero{display:grid;grid-template-columns:1fr 1.15fr;align-items:center;height:auto;min-height:0;padding:104px 6vw 44px;gap:40px}
 body.has-snaps .hero>img#heroImg,body.has-snaps .hero .veil{display:none}
 body.has-snaps .hero .cap{position:static;max-width:640px}
-body.has-snaps .hero .cap h1{font-size:clamp(28px,3vw,40px);line-height:1.32}
-.snaps{position:relative;height:clamp(320px,30vw,430px)}
+body.has-snaps .hero .cap h1{font-size:clamp(28px,2.7vw,40px);line-height:1.32}
+.snaps{position:relative;height:clamp(340px,32vw,480px)}
 .snap{position:absolute;background:#fffdf9;padding:10px 10px 32px;box-shadow:0 30px 60px -26px rgba(0,0,0,.85);box-sizing:border-box}
 .snap img{display:block;width:100%;height:100%;object-fit:cover}
 .snap span{position:absolute;left:12px;bottom:9px;font-size:9px;letter-spacing:.2em;text-transform:uppercase;color:#8d7668;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:calc(100% - 24px)}
-@media(max-width:860px){
+@media(max-width:1080px){
   body.has-snaps .hero{grid-template-columns:1fr;gap:30px;padding:96px 6vw 44px;min-height:0}
-  .snaps{height:340px}
+  .snaps{height:clamp(340px,42vw,430px)}
+}
+@media(max-width:860px){
   .snap{padding:7px 7px 22px}
 }
 
@@ -3424,7 +3426,7 @@ let snapLayout = null;   // { v, live_random, cards:[{x,y,w,h,rot,z}] } 由 /api
 const SNAP_POS = {
   1: [[8, 4, 78, 88, -3, 1]],
   2: [[0, 8, 55, 66, -5, 2], [50, 24, 48, 58, 5, 3]],
-  3: [[0, 8, 52, 56, -4, 2], [50, 0, 46, 42, 5, 3], [52, 46, 44, 46, -3, 4]],
+  3: [[0, 6, 55, 60, -4, 2], [50, 0, 47, 45, 5, 3], [50, 47, 48, 48, -3, 4]],
   4: [[0, 0, 50, 46, -4, 2], [50, 2, 48, 42, 5, 1], [2, 50, 46, 46, 3, 4], [52, 48, 44, 46, -3, 3]]
 };
 // 无坐标时按张数生成随机交叉摆法（网格槽 + 抖动，参考 3 张版式的叠压感）
