@@ -1,5 +1,9 @@
 /* LUNMONT 全站语言层：任意页面选非英文语言，自动套用 /i18n/<lang>.json。
    2026-12-04 多语言全量：en/zh/es + 阿/葡/俄/日/韩/德/法/印尼/越/泰/马来/菲/意。
+   2026-12-29 修复语言不对标：
+   ① 字典文件历史上以 base64 存储（GitHub Contents 链路），r.json() 必败导致
+      所有非英文语言回译从未生效——改为容错解析（JSON 失败再 base64 解码）。
+   ② zh 不再跳过：/i18n/zh.json 以英文源文为键做中文回译，静态页中文模式对标。
    首页已有 #langSwitch，本脚本不重复注入语言条。 */
 (function () {
   var KEY = 'lm_display_lang';
@@ -65,6 +69,18 @@
     host.insertBefore(box, host.firstChild);
   }
 
+  function parseDict(text) {
+    if (!text) return {};
+    try { return JSON.parse(text); } catch (e) {}
+    // base64 存量兼容：解码后再试一次 JSON
+    try {
+      var bin = atob(text.replace(/\s+/g, ''));
+      var bytes = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return JSON.parse(new TextDecoder('utf-8').decode(bytes));
+    } catch (e2) { return {}; }
+  }
+
   function applyText(dict) {
     var skip = 'script,style,noscript,template,svg,[data-no-i18n],[data-content-key],[contenteditable="true"],#lmLangSwitch,#langSwitch';
     var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
@@ -112,12 +128,13 @@
     document.documentElement.lang = lang === 'zh' ? 'zh-CN' : lang;
     if (RTL.indexOf(lang) >= 0) document.documentElement.dir = 'rtl';
     switcher(lang);
-    if (lang === 'en' || lang === 'zh') return;
-    // zh.json 保留中文对照但页面源文默认英文/中文混排，中文不回译
-    fetch('/i18n/' + lang + '.json?v=20261204a', { credentials: 'same-origin' })
-      .then(function (r) { return r.ok ? r.json() : {}; })
-      .then(function (d) {
+    if (lang === 'en') return;
+    fetch('/i18n/' + lang + '.json?v=20261229a', { credentials: 'same-origin' })
+      .then(function (r) { return r.ok ? r.text() : ''; })
+      .then(function (t) {
+        var d = parseDict(t);
         DICT = (d && d.strings) || {};
+        if (!Object.keys(DICT).length) return;
         applyText(DICT);
         observe();
       })
