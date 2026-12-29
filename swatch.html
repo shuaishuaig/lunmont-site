@@ -282,7 +282,11 @@ function esc(s){const d=document.createElement('div');d.textContent=s||'';return
 
 /* 花色条显示方式：thumb=圆缩略图，dot=色点（颜色来自产品图实测，存在 products.color/color2）
    偏好存 localStorage，默认缩略图。 */
-let vMode = (function(){ try{ return localStorage.getItem('lm_vmode')||'thumb'; }catch(e){ return 'thumb'; } })();
+let vMode = (function(){
+  try{ if(window.top === window.self) return 'thumb'; }catch(e){}
+  return localStorage.getItem('lm_vmode')||'thumb';
+})();
+(function(){ try{ if(window.top===window.self){ var s=document.getElementById('vModeSwitch'); if(s) s.style.display='none'; } }catch(e){} })();
 function syncVMode(){
   document.querySelectorAll('#vModeSwitch button').forEach(b=>b.classList.toggle('on', b.dataset.vm===vMode));
 }
