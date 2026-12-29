@@ -2374,7 +2374,7 @@ export default {
             // 其中的 </script> 提前闭合脚本，导致后半页 JS 全部当成正文渲染（2026-12-06 事故）。
             const anchor = html.lastIndexOf('</body>');
             const injected = anchor >= 0
-              ? html.slice(0, anchor) + '<script src="/i18n.js?v=20261229a" defer></script>' + html.slice(anchor)
+              ? html.slice(0, anchor) + '<script src="/i18n.js?v=20261229b" defer></script>' + html.slice(anchor)
               : html;
             return new Response(injected, { status: 200, headers: hHtml });
           }
