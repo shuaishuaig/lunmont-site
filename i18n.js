@@ -128,6 +128,16 @@
     document.documentElement.lang = lang === 'zh' ? 'zh-CN' : lang;
     if (RTL.indexOf(lang) >= 0) document.documentElement.dir = 'rtl';
     switcher(lang);
+    if (lang === 'zh') {
+      // privacy/terms/return 的 .en 对照栏、blog 的 .zh 补充段、h1 双语副题：
+      // 中文模式下正文已被回译成中文，再显示对照块就是重复内容——隐藏。
+      // 英文及其它语言模式保持原有双语并排布局，不受影响。
+      var st = document.createElement('style');
+      st.id = 'lmZhDedup';
+      st.textContent = '.en{display:none!important}p.zh{display:none!important}' +
+        'section{grid-template-columns:1fr!important}h1 small{display:none!important}';
+      document.head.appendChild(st);
+    }
     if (lang === 'en') return;
     // 字典文件小（几十 KB）且更新频繁：时间戳参数绕过 CDN 缓存，保证发布即生效
     fetch('/i18n/' + lang + '.json?t=' + Date.now(), { credentials: 'same-origin' })
