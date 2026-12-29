@@ -4448,6 +4448,8 @@ export default {
         rot: num(c && c.rot, -15, 15, 0), z: Math.max(1, Math.min(20, Math.round(Number(c && c.z) || 1))),
       }));
       const payload = { v: 1, live_random: !!(body && body.live_random), cards: clean };
+      const sc = Number(body && body.scale);
+      if (isFinite(sc) && sc >= 40 && sc <= 200) payload.scale = Math.round(sc);
       try {
         await env.DB.prepare(
           "INSERT INTO settings (key, value) VALUES ('snaps_layout', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
