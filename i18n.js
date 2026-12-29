@@ -146,8 +146,13 @@
         var d = parseDict(t);
         DICT = (d && d.strings) || {};
         if (!Object.keys(DICT).length) return;
+        // 2026-12-29 暴露给页面 JS（商城 chrome 拼接文案如「190 款产品」整节点匹配不到，
+        // 由 shopT 渲染时直接查字典）：命中返回译文，未命中返回空串让调用方兜底。
+        window.lmT = function (s) { return DICT[String(s || '').trim()] || ''; };
         applyText(DICT);
         observe();
+        // 2026-12-29 通知页面 JS：字典就绪，拼接型文案（如「190 款产品」）需重渲染
+        try { document.dispatchEvent(new Event('lm-dict-ready')); } catch (e) {}
       })
       .catch(function () {});
   }
