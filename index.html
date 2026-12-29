@@ -59,10 +59,14 @@
   .hero .cap p{margin-top:16px;font-size:15px;letter-spacing:.06em;color:#efe9df}
   .hero .cap a{display:inline-block;margin-top:30px;padding:13px 40px;border:1px solid #fff;color:#fff;text-decoration:none;font-size:13px;letter-spacing:.3em;transition:.25s;cursor:pointer}
   .hero .cap a:hover{background:#2e2119;color:var(--ink)}
-  .stats{display:flex;justify-content:center;gap:8vw;flex-wrap:wrap;padding:34px 6vw;text-align:center}
-  .stats b{display:block;font-size:28px;font-weight:600;color:var(--accent)}
-  .stats i{font-style:normal;font-size:13px;color:var(--muted);letter-spacing:.2em}
+  .stats{display:flex;justify-content:center;align-items:baseline;flex-wrap:wrap;gap:0;padding:9px 6vw;text-align:center;border-top:1px solid var(--line)}
+  .stats b{display:block;font-size:17px;font-weight:600;color:var(--accent);letter-spacing:.08em}
+  .stats i{font-style:normal;font-size:12px;color:var(--muted);letter-spacing:.18em}
+  .stats>div{display:flex;align-items:baseline;gap:10px;padding:0 34px;border-right:1px solid var(--line)}
+  .stats>div:last-child{border-right:0}
   section{padding:8vh 6vw}
+  section#products{padding:33px 6vw 48px}
+  #products .sec-head{margin-bottom:14px}
   .sec-head{text-align:center;margin-bottom:52px}
   .sec-head small{font-size:12px;letter-spacing:.5em;color:var(--accent)}
   .sec-head h2{margin-top:14px;font-size:clamp(24px,3vw,34px);font-weight:600;letter-spacing:.15em}
@@ -108,6 +112,8 @@
   .toolbar-v button{border:0;background:transparent;padding:7px 14px;font-size:12px;letter-spacing:.14em;
     cursor:pointer;color:var(--muted);font-family:"PingFang SC","Microsoft YaHei",sans-serif;transition:.2s}
   .toolbar-v button.on{background:var(--ink);color:#fff}
+  #zoomToggle{display:none}
+  .edit-on #zoomToggle{display:inline-flex}
   .zoomBtn{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);background:#2e2119;
     padding:7px 13px;font-size:12px;letter-spacing:.12em;color:var(--muted);cursor:pointer;
     font-family:"PingFang SC","Microsoft YaHei",sans-serif;transition:.2s}
@@ -583,7 +589,7 @@ footer,.foot-links a{color:#9c8577}
 .lang-switch button:hover{color:var(--ink);border-color:var(--ink)}
 
 /* ---- K5 拍立得模式：后台配了 snaps 即启用，否则保持整屏大图 ---- */
-body.has-snaps .hero{display:grid;grid-template-columns:1.08fr .92fr;align-items:center;height:auto;min-height:0;padding:104px 6vw 44px;gap:40px}
+body.has-snaps .hero{display:grid;grid-template-columns:1.08fr .92fr;align-items:center;height:auto;min-height:0;padding:56px 6vw 20px;gap:40px}
 body.has-snaps .hero>img#heroImg,body.has-snaps .hero .veil{display:none}
 body.has-snaps .hero .cap{position:static;max-width:640px}
 body.has-snaps .hero .cap h1{font-size:clamp(28px,3vw,40px);line-height:1.32}
@@ -592,7 +598,8 @@ body.has-snaps .hero .cap h1{font-size:clamp(28px,3vw,40px);line-height:1.32}
 .snap img{display:block;width:100%;height:100%;object-fit:cover}
 .snap span{position:absolute;left:12px;bottom:9px;font-size:9px;letter-spacing:.2em;text-transform:uppercase;color:#8d7668;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:calc(100% - 24px)}
 @media(max-width:860px){
-  body.has-snaps .hero{grid-template-columns:1fr;gap:30px;padding:96px 6vw 44px;min-height:0}
+  body.has-snaps .hero{grid-template-columns:1fr;gap:30px;padding:64px 6vw 20px;min-height:0}
+  .stats>div{border-right:0;padding:0 18px}
   .snaps{height:340px}
   .snap{padding:7px 7px 22px}
 }
@@ -1035,6 +1042,7 @@ Wholesale from Yiwu</h1>
 
 <div class="stats sans" data-block="stats" data-block-label="数据条">
   <div><b data-content-key="stat2_num">Low MOQ / 小批量</b><i data-content-key="stat2_label">Flexible Orders / 灵活起订</i></div>
+  <div><b data-content-key="stat3_num">Export / 出口直营</b><i data-content-key="stat3_label">Worldwide Shipping / 全球发运</i></div>
 </div>
 
 <section id="products" data-block="products" data-block-label="产品区">
