@@ -381,6 +381,14 @@
   .ct-clear{width:100%;border:1px dashed var(--line);background:none;color:#a89878;font-size:11px;
     letter-spacing:.1em;padding:7px;cursor:pointer;font-family:inherit;margin-top:4px}
   .ct-clear:hover{border-color:var(--accent);color:var(--accent)}
+  /* 2026-12-29 价格区间输入 */
+  .prange{display:flex;align-items:center;gap:6px}
+  .prange-i{width:100%;min-width:0;flex:1;background:#1c1410;border:1px solid var(--line);color:var(--ink);
+    font-size:12px;padding:6px 8px;border-radius:4px;font-family:inherit}
+  .prange-i:focus{outline:none;border-color:var(--accent)}
+  .prange-i::placeholder{color:#8a7c68}
+  .prange-dash{color:#8a7c68;flex:0 0 auto}
+  .prange-cur{font-size:10px;color:#8a7c68;letter-spacing:.1em;flex:0 0 auto}
   /* --- 顶部筛选条 --- */
   .fbar2{display:flex;flex-wrap:wrap;gap:10px 20px;align-items:center;padding:14px 16px;
     background:#241a15;border:1px solid var(--line);margin-bottom:20px}
@@ -1074,6 +1082,8 @@ Wholesale from Yiwu</h1>
         <option value="name">名称 A-Z</option>
         <option value="cat">按分类</option>
         <option value="size">按尺寸</option>
+        <option value="priceup">价格 ↑ 低到高</option>
+        <option value="pricedown">价格 ↓ 高到低</option>
       </select>
       <span class="cnt" id="fCount"></span>
     </div>
@@ -1305,9 +1315,11 @@ async function api(path, opts={}) {
 function esc(s){const d=document.createElement('div');d.textContent=s||'';return d.innerHTML;}
 
 /* 性能：卡片/变体小图走 400px WebP 缩略（tools/_site_img_thumbs.py 批量产出，
-   与原名同目录 <stem>-400.webp）；缺缩略或旧图自动回退原 src（onerror）。 */
-function thumb(u){const s=String(u||'');return /\.(jpe?g|png)$/i.test(s)?s.replace(/\.(jpe?g|png)$/i,'-400.webp'):s;}
-function thumbFallback(u){return "this.onerror=null;this.src='"+String(u||'').replace(/'/g,'%27')+"'";}
+   与原名同目录 <stem>-400.webp）；缺缩略或旧图自动回退原 src（onerror）。
+   2026-12-29：封面重生成后文件名不变会命中浏览器/CDN 旧缓存，加版本串击穿。 */
+var THUMB_V = "cover20261229c";
+function thumb(u){const s=String(u||'');return /\.(jpe?g|png)$/i.test(s)?s.replace(/\.(jpe?g|png)$/i,'-400.webp')+'?v='+THUMB_V:s+(s&&/\?/.test(s)?'':'?v='+THUMB_V);}
+function thumbFallback(u){return "this.onerror=null;this.src='"+String(u||'').replace(/'/g,'%27')+(String(u||'').indexOf('?')<0?'?v='+THUMB_V:'')+"'";}
 
 /* ---- 整页文案可视化编辑：contenteditable + D1 /api/content ---- */
 function contentNodes(){ return Array.prototype.slice.call(document.querySelectorAll('[data-content-key]')); }
@@ -2639,8 +2651,9 @@ function render(items) {
       : `<div class="pcprice sans">${shopT('询价')}<i>INQ</i></div>`);
     const matTag = it.material ? `<div class="mat">${esc(facetVal(it.material))}</div>` : '';
     const skuTxt = esc(String(it.sku || (it.variants && it.variants[0] && it.variants[0].sku) || ''));
-    // 2026-12-29：主图优先用父行封面（=产品库 images[0]，与选品目录一致），无父图才回退首个变体花色
-    el.innerHTML = `<div class="pcimg"><img src="${esc(thumb(it.image||lead.image))}" alt="${esc(it.name)}" loading="lazy" decoding="async" onerror="${esc(thumbFallback(it.image||lead.image))}"${soldOut?' style="filter:grayscale(.9);opacity:.55"':''}>
+    // 2026-12-29 封面模式：library(默认)=产品库封面(父行图,与选品目录一致)；sku=第一张花色图
+    const cover = coverMode === 'sku' ? (lead.image || it.image) : (it.image || lead.image);
+    el.innerHTML = `<div class="pcimg"><img src="${esc(thumb(cover))}" alt="${esc(it.name)}" loading="lazy" decoding="async" onerror="${esc(thumbFallback(cover))}"${soldOut?' style="filter:grayscale(.9);opacity:.55"':''}>
       ${matTag}
       ${soldOut?'<div class="sans" style="position:absolute;top:8px;right:8px;background:#b54848;color:#fff;font-size:11px;padding:2px 10px;border-radius:3px;letter-spacing:.1em;z-index:2">SOLD OUT</div>':''}
       ${priceHtml}
@@ -2818,8 +2831,11 @@ function closeOps(){ if(opsPanelEl) opsPanelEl.style.display='none'; }
 
 /* ---- 产品区：分类归纳（品类/款式/尺寸/色系 四层筛选）+ 搜索 + 排序 + 灯箱 ---- */
 let liveItems = [], flatItems = [], searchQ = '', sortMode = 'rank';
-// 多选筛选状态：空 Set = 不限
-const F = { cat:new Set(), mat:new Set(), ptype:new Set(), style:new Set(), size:new Set(), fam:new Set(), spec:new Set(), price:new Set() };
+let coverMode = 'library';   // 2026-12-29 卡片主图口径：library=产品库封面 / sku=第一张花色图
+// 多选筛选状态：空 Set = 不限（price 维度已改为自定义区间，见 priceMin/priceMax）
+const F = { cat:new Set(), mat:new Set(), ptype:new Set(), style:new Set(), size:new Set(), fam:new Set(), spec:new Set() };
+// 2026-12-29 价格改为自定义区间（USD）：null=不限。取代原「有报价/询价中」分桶。
+let priceMin = null, priceMax = null;
 /* 2026-12-21 两级筛选：材质/产品类型/款式元素从 名称+材质 文本关键词派生（前端规则），
    不依赖 D1 回填；命中多桶就进多桶，漏网归「其他」。 */
 const MAT_RULES = [
@@ -2868,7 +2884,6 @@ function itemFacets(x){
   const txt = facetText(x);
   const nv = (x.variants||[]).length || 1;
   const spec = nv>=5 ? '套装(≥5花色)' : (nv===1 ? '单花色' : '小套装(2-4花色)');
-  const price = Number(x.price||0)>0 ? '有报价' : '询价中';
   return {
     cat: [x.category || ''],
     mat: matchRules(MAT_RULES, txt, '其他材质'),
@@ -2876,8 +2891,7 @@ function itemFacets(x){
     style: Array.isArray(x.styles)&&x.styles.length ? x.styles : matchRules(STYLE_RULES, txt, ''),
     size: x.size ? [x.size] : [],
     fam: x.family ? [x.family] : [],
-    spec: [spec],
-    price: [price]
+    spec: [spec]
   };
 }
 function matchF(x){
@@ -2885,6 +2899,13 @@ function matchF(x){
   for (const k in F){
     if (F[k].size === 0) continue;
     if (!f[k].some(v => F[k].has(v))) return false;
+  }
+  // 2026-12-29 价格区间筛选：区间开启时未定价（询价中）商品一律排除
+  if (priceMin!=null || priceMax!=null){
+    const pv = Number(x.price||0);
+    if (pv<=0) return false;
+    if (priceMin!=null && pv<priceMin) return false;
+    if (priceMax!=null && pv>priceMax) return false;
   }
   return true;
 }
@@ -2905,6 +2926,15 @@ function visibleItems(){
   else if(sortMode==='colors') list.sort((a,b)=>nv(b)-nv(a) || String(a.name||'').localeCompare(String(b.name||''),'zh'));
   else if(sortMode==='size') list.sort((a,b)=>(SIZE_ORDER[b.size]||0)-(SIZE_ORDER[a.size]||0) || nv(b)-nv(a));
   else if(sortMode==='new') list.sort((a,b)=>Number(b.id)-Number(a.id) || String(a.base||'').localeCompare(String(b.base||'')));
+  else if(sortMode==='priceup' || sortMode==='pricedown'){
+    // 2026-12-29 价格排序：未定价（询价中）永远排最后，不受升降序影响
+    const pv = x => Number(x.price||0), INFP = 1e15;
+    if (sortMode==='priceup') list.sort((a,b)=>{
+      const pa=pv(a)<=0?INFP:pv(a), pb=pv(b)<=0?INFP:pv(b);
+      return pa-pb || String(a.name||'').localeCompare(String(b.name||''),'zh');
+    });
+    else list.sort((a,b)=>pv(b)-pv(a) || String(a.name||'').localeCompare(String(b.name||''),'zh'));
+  }
   else list.sort((a,b)=>{ // rank：默认推荐=主推大卡在前，同族按色系顺序，保证稳定不跳动
     const d = nv(b)-nv(a);
     if (d) return d;
@@ -2939,6 +2969,8 @@ const SHOP_EN = {
   '花色显示方式：缩略图 / 色点':'Color display: thumbnails / dots', '鼠标悬停放大产品图':'Zoom product image on hover',
   '搜索产品 / SKU / 花色':'Search product / SKU / color', '推荐排序':'Recommended', '最新上架':'Newest',
   '花色最多':'Most colors', '名称 A-Z':'Name A-Z', '按分类':'By category', '按尺寸':'By size',
+  '价格 ↑ 低到高':'Price: low to high', '价格 ↓ 高到低':'Price: high to low',
+  '最低价':'Min price', '最高价':'Max price',
   '登录':'Sign in', '账户':'Account', '双击退出登录':'Double-click to sign out', '全部清除 ×':'Clear all ×',
   '加入购物车':'Add to cart',
   '移除':'Remove', '项':'items', '邮件询价':'Email inquiry', '该商品未定价，请用「询盘」询价':'This item is unpriced — use the inquiry form',
@@ -2956,8 +2988,22 @@ const FACET_EN = {
   '红系':'Red','粉系':'Pink','橙系':'Orange','黄系':'Yellow','绿系':'Green','青系':'Teal','蓝系':'Blue',
   '紫系':'Purple','棕色系':'Brown','灰色系':'Grey','白色系':'White','黑色系':'Black','多彩系':'Multicolor',
 };
+/* 中文模式反查：D1 里 material/category 存的是英文（上架链路统一英文化），
+   中文界面要翻回中文。键=线上实际值（区分大小写），未命中回原值。 */
+const FACET_ZH = {
+  'Accessories':'饰品',
+  'ABS':'ABS','PC':'PC','PS':'PS','PVC':'PVC',
+  'Acrylic':'亚克力','Glass / Crystal':'玻璃/琉璃','Metal':'金属','Pearl':'珍珠',
+  'Plastic':'塑料','Plastic / Resin':'塑料/树脂','Plastic / tulle':'塑料/纱',
+  'Resin':'树脂','Resin / crystal / glass':'树脂/水晶/玻璃/铜','Rhinestone':'水钻',
+  'Stainless Steel':'不锈钢','acetate':'醋酸','acetate sheet':'醋酸板材',
+  'alloy':'合金','alloy / Plastic':'合金/塑料','chiffon':'雪纺','cloth':'布料',
+  'elastic band':'皮筋','fabric':'布艺','fabric / alloy':'布艺/合金','glass':'玻璃',
+  'hair tie':'发圈','leather':'皮质','mesh':'网纱','mixed materials':'混合材质',
+  'nylon':'尼龙','organza':'欧根纱','rhinestone':'人造水晶','velvet':'丝绒',
+};
 function facetVal(v){
-  try{ if(displayLang === 'zh' || displayLang === 'zh-CN') return v; }catch(e){}
+  try{ if(displayLang === 'zh' || displayLang === 'zh-CN'){ var t=String(v||'').trim(); return FACET_ZH[v] || FACET_ZH[t] || v; } }catch(e){}
   return FACET_EN[v] || v;
 }
 function shopT(zh){
@@ -2993,9 +3039,9 @@ function paintShopChrome(){
   if(lm){ const z=lm.dataset.zh||lm.textContent; lm.dataset.zh='邮件询价'; lm.textContent=shopT('邮件询价'); }
 }
 const DIM_ORDER = [
-  { key:'cat',   title:'品类' },
-  { key:'mat',   title:'材质' },
+  // 2026-12-29 用户要求：去掉「品类」维度；「产品类型」排在「材质」前面。
   { key:'ptype', title:'产品类型' },
+  { key:'mat',   title:'材质' },
   { key:'style', title:'款式元素' },
   { key:'fam',   title:'色系' },
   { key:'spec',  title:'规格' },
@@ -3005,10 +3051,17 @@ const DIM_ORDER = [
 let dimOpen = (function(){ try{ return JSON.parse(localStorage.getItem('lm_dimopen')||'{}'); }catch(e){ return {}; } })();
 function saveDimOpen(){ try{ localStorage.setItem('lm_dimopen', JSON.stringify(dimOpen)); }catch(e){} }
 const SPEC_ORDER = ['套装(≥5花色)','小套装(2-4花色)','单花色'];
+// 2026-12-29 材质桶固定优先序：醋酸/板材是主打材质，钉在第一位，其余按数量倒序
+const MAT_ORDER = ['醋酸/板材'];
 function dimSort(key, keys, cnt){
   if (key==='size') return keys.sort((a,b)=>(SIZE_ORDER[a]||9)-(SIZE_ORDER[b]||9));
   if (key==='fam')  return keys.sort((a,b)=>(Object.keys(FAM_SWATCH).indexOf(a))-(Object.keys(FAM_SWATCH).indexOf(b)));
   if (key==='spec') return keys.sort((a,b)=>(SPEC_ORDER.indexOf(a)+99)-(SPEC_ORDER.indexOf(b)+99));
+  if (key==='mat')  return keys.sort((a,b)=>{
+    const pa=MAT_ORDER.indexOf(a), pb=MAT_ORDER.indexOf(b);
+    if (pa!==-1 || pb!==-1){ if (pa===-1) return 1; if (pb===-1) return -1; return pa-pb; }
+    return cnt[b]-cnt[a] || String(a).localeCompare(String(b),'zh');
+  });
   return keys.sort((a,b)=>cnt[b]-cnt[a] || String(a).localeCompare(String(b),'zh'));
 }
 function paintTree(){
@@ -3018,6 +3071,23 @@ function paintTree(){
 
   let html = '<p class="ct-title">'+shopT('筛选 / FILTER')+'</p>';
   for (const g of DIM_ORDER){
+    // 2026-12-29 价格维度改为自定义区间输入（不再用「有报价/询价中」分桶）
+    if (g.key === 'price'){
+      const on = priceMin!=null || priceMax!=null;
+      const sumTxt = on ? ((priceMin!=null?priceMin:'0') + ' – ' + (priceMax!=null?priceMax:'∞')) : '';
+      html += `<div class="ct-dim${on||dimOpen.price?' open':''}" data-g="price">
+        <button type="button" class="ct-dimh" aria-expanded="${on||dimOpen.price?'true':'false'}">
+          <span class="ct-dimn">${shopT('价格')}</span>
+          ${sumTxt?`<span class="ct-dimsel">${esc(sumTxt)}</span>`:''}
+          <i>▾</i></button>
+        <div class="ct-sub"><div class="prange">
+          <input type="number" min="0" step="0.01" class="prange-i" id="pmin" placeholder="${shopT('最低价')}" value="${priceMin!=null?priceMin:''}">
+          <span class="prange-dash">–</span>
+          <input type="number" min="0" step="0.01" class="prange-i" id="pmax" placeholder="${shopT('最高价')}" value="${priceMax!=null?priceMax:''}">
+          <span class="prange-cur">USD</span>
+        </div></div></div>`;
+      continue;
+    }
     const cnt = countBy(g.key);
     let keys = Object.keys(cnt);
     if (!keys.length) continue;
@@ -3059,6 +3129,21 @@ function paintTree(){
     if (F[g].has(v)) F[g].delete(v); else F[g].add(v);
     refresh();
   });
+  // 价格区间：输入即筛选（防抖 300ms），空=不限；非法/负数忽略
+  const pmin=$('#pmin'), pmax=$('#pmax');
+  let pTimer=null;
+  const applyPrice=()=>{
+    const rd=(el,cur)=>{ const s=(el.value||'').trim(); if(s==='') return null; const n=Number(s); return (isFinite(n)&&n>=0)?n:cur; };
+    priceMin=rd(pmin,priceMin); priceMax=rd(pmax,priceMax);
+    if (priceMin!=null && priceMax!=null && priceMin>priceMax){ const t=priceMin; priceMin=priceMax; priceMax=t; }
+    refresh();
+  };
+  [pmin,pmax].forEach(el=>{ if(!el) return;
+    el.oninput=()=>{ clearTimeout(pTimer); pTimer=setTimeout(applyPrice,300); };
+    el.onchange=applyPrice;
+    // 输入框点击/拖动不该折叠维度（ct-dimh 之外，但保险起见阻止冒泡到 refresh）
+    el.onclick=e=>e.stopPropagation();
+  });
   const cl = $('#ctClear'); if (cl) cl.onclick=()=>{ clearFilters(); };
 }
 
@@ -3076,19 +3161,26 @@ function paintActive(){
   const box = $('#factive');
   const tags = [];
   for (const k in F) F[k].forEach(v=>tags.push([k,v]));
-  if (!tags.length){ box.hidden = true; box.innerHTML=''; return; }
+  const priceOn = priceMin!=null || priceMax!=null;
+  if (!tags.length && !priceOn){ box.hidden = true; box.innerHTML=''; return; }
   box.hidden = false;
+  const priceTag = priceOn ? `<span class="ftag">${shopT('价格')}：<b>$${priceMin!=null?priceMin:'0'} – $${priceMax!=null?priceMax:'∞'}</b>
+      <button type="button" data-g="prange" title="${shopT('移除')}">×</button></span>` : '';
   box.innerHTML = tags.map(([k,v])=>
     `<span class="ftag">${shopT(F_LABEL[k])}：<b>${esc(facetVal(v))}</b>
       <button type="button" data-g="${k}" data-v="${esc(v)}" title="${shopT('移除')}">×</button></span>`).join('')
+    + priceTag
     + `<span class="ftag" style="background:#e8ded0;cursor:pointer" id="fClearAll">${shopT('全部清除 ×')}</span>`;
   box.querySelectorAll('.ftag button').forEach(b=>b.onclick=()=>{
-    F[b.dataset.g].delete(b.dataset.v); refresh();
+    if (b.dataset.g==='prange'){ priceMin=priceMax=null; }
+    else F[b.dataset.g].delete(b.dataset.v);
+    refresh();
   });
   const ca = $('#fClearAll'); if (ca) ca.onclick = clearFilters;
 }
 function clearFilters(){
   for (const k in F) F[k].clear();
+  priceMin=priceMax=null;
   searchQ=''; const sb=$('#searchBox'); if(sb) sb.value='';
   refresh();
 }
@@ -3569,6 +3661,8 @@ async function load(){
     flatItems = d.products || liveItems;
     // 展示开关(2026-11-26):hide_names → 产品卡只留图片,隐藏名称/副标题文字
     if (d.display) document.body.classList.toggle('hide-names', !!d.display.hideNames);
+    // 封面模式(2026-12-29):sku=第一张花色图 / library=产品库封面（默认）
+    coverMode = (d.display && d.display.coverMode === 'sku') ? 'sku' : 'library';
     // 记录本次渲染用的价格档：之后登录/登出若档位变化才会重拉。
     // 老后端不回 out.tier 时按零售处理（安全侧：宁可少显示批发价，绝不外漏）。
     lastTier = (d.tier === 'wholesale') ? 'wholesale' : 'retail';
@@ -5163,6 +5257,8 @@ function filtersToQuery(){
   const u = new URL(location.href);
   const set = (k, set2) => { const arr=[...set2]; if(arr.length) u.searchParams.set(k, arr.join('|')); else u.searchParams.delete(k); };
   set('cat', F.cat); set('sty', F.style); set('sz', F.size); set('fam', F.fam);
+  if(priceMin!=null) u.searchParams.set('pmin', priceMin); else u.searchParams.delete('pmin');
+  if(priceMax!=null) u.searchParams.set('pmax', priceMax); else u.searchParams.delete('pmax');
   if(searchQ.trim()) u.searchParams.set('q', searchQ.trim()); else u.searchParams.delete('q');
   if(sortMode && sortMode!=='rank') u.searchParams.set('sort', sortMode); else u.searchParams.delete('sort');
   // 管理参数不回写 URL
@@ -5172,11 +5268,13 @@ function filtersToQuery(){
 function queryToFilters(){
   let u; try{ u = new URL(location.href); }catch(e){ return false; }
   const sp = u.searchParams;
-  const had = ['cat','sty','sz','fam'].some(k=>sp.has(k)) || sp.has('q') || sp.has('sort');
+  const had = ['cat','sty','sz','fam'].some(k=>sp.has(k)) || sp.has('q') || sp.has('sort') || sp.has('pmin') || sp.has('pmax');
   const fill = (k, set) => { set.clear(); const v=sp.get(k); if(v) v.split('|').forEach(x=>{ if(x) set.add(x); }); };
   fill('cat',F.cat); fill('sty',F.style); fill('sz',F.size); fill('fam',F.fam);
+  const pn = k => { const v=sp.get(k); if(v==null) return null; const n=Number(v); return (isFinite(n)&&n>=0)?n:null; };
+  priceMin=pn('pmin'); priceMax=pn('pmax');
   if(sp.has('q')) searchQ = sp.get('q');
-  if(sp.has('sort')) { const s=sp.get('sort'); if(['rank','new','colors','name','cat','size'].indexOf(s)>=0) sortMode=s; }
+  if(sp.has('sort')) { const s=sp.get('sort'); if(['rank','new','colors','name','cat','size','priceup','pricedown'].indexOf(s)>=0) sortMode=s; }
   return had;
 }
 // 浏览器前进/后退（同页 query 变化）→ 重新解析并刷新
