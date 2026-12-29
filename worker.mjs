@@ -2374,7 +2374,7 @@ export default {
             // 其中的 </script> 提前闭合脚本，导致后半页 JS 全部当成正文渲染（2026-12-06 事故）。
             const anchor = html.lastIndexOf('</body>');
             const injected = anchor >= 0
-              ? html.slice(0, anchor) + '<script src="/i18n.js?v=20261204a" defer></script>' + html.slice(anchor)
+              ? html.slice(0, anchor) + '<script src="/i18n.js?v=20261229a" defer></script>' + html.slice(anchor)
               : html;
             return new Response(injected, { status: 200, headers: hHtml });
           }
@@ -2624,6 +2624,8 @@ export default {
           // 2026-12-29：父行（sku==key 且无 parent_sku）后到（id DESC 下花色行排前），
           // 卡片主图必须用父行封面（=产品库 images[0]），覆盖建卡时首花色的图。
           if (!p.parent_sku && String(p.sku || '') === key && p.image) card.image = p.image;
+          // 同理：卡级中文名以父行为准（花色行可能残留旧的带【】回填值）
+          if (!p.parent_sku && String(p.sku || '') === key && p.nameZh) card.nameZh = p.nameZh;
           if (!card.nameEn && p.nameEn) card.nameEn = p.nameEn;
           if (!card.nameZh && p.nameZh) card.nameZh = p.nameZh;
           if (!card.material && p.material) card.material = p.material;
@@ -2697,13 +2699,17 @@ export default {
         }
       }
       // 前台展示开关(2026-11-26):hide_names=1 时首页产品卡只显示图片不显示名称
-      out.display = { hideNames: (await readSetting(env, 'hide_names')) === '1' };
+      // 2026-12-29 封面模式:cover_mode='sku' → 卡片主图用第一张 SKU 花色图；
+      // 默认 'library' → 用产品库封面（父行 images[0]，与选品目录一致）。
+      out.display = { hideNames: (await readSetting(env, 'hide_names')) === '1',
+                      coverMode: (await readSetting(env, 'cover_mode')) === 'sku' ? 'sku' : 'library' };
       return json(out);
     }
 
     if (route === '/display' && method === 'GET') {
       // 公开可读:前台渲染时查询;只回布尔展示开关,无敏感信息
-      return json({ hideNames: (await readSetting(env, 'hide_names')) === '1' });
+      return json({ hideNames: (await readSetting(env, 'hide_names')) === '1',
+                    coverMode: (await readSetting(env, 'cover_mode')) === 'sku' ? 'sku' : 'library' });
     }
     if (route === '/display' && method === 'POST') {
       if (!(await checkAdmin(env, request))) return json({ error: 'unauthorized' }, 401);
@@ -2712,7 +2718,15 @@ export default {
       await env.DB.prepare(
         "INSERT INTO settings (key, value) VALUES ('hide_names', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
       ).bind(v).run();
-      return json({ ok: true, hideNames: v === '1' });
+      // cover_mode 可选：只在请求显式带该键时才写，避免旧前端保存 hideNames 时把它清空
+      let cm = (await readSetting(env, 'cover_mode')) === 'sku' ? 'sku' : 'library';
+      if (body && Object.prototype.hasOwnProperty.call(body, 'coverMode')) {
+        cm = body.coverMode === 'sku' ? 'sku' : 'library';
+        await env.DB.prepare(
+          "INSERT INTO settings (key, value) VALUES ('cover_mode', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+        ).bind(cm).run();
+      }
+      return json({ ok: true, hideNames: v === '1', coverMode: cm });
     }
 
     // 波F：多币种展示表读写（仅显示层，USD 结算权威不变）。
