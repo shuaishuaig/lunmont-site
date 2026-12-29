@@ -2639,7 +2639,8 @@ function render(items) {
       : `<div class="pcprice sans">${shopT('询价')}<i>INQ</i></div>`);
     const matTag = it.material ? `<div class="mat">${esc(facetVal(it.material))}</div>` : '';
     const skuTxt = esc(String(it.sku || (it.variants && it.variants[0] && it.variants[0].sku) || ''));
-    el.innerHTML = `<div class="pcimg"><img src="${esc(thumb(lead.image||it.image))}" alt="${esc(it.name)}" loading="lazy" decoding="async" onerror="${esc(thumbFallback(lead.image||it.image))}"${soldOut?' style="filter:grayscale(.9);opacity:.55"':''}>
+    // 2026-12-29：主图优先用父行封面（=产品库 images[0]，与选品目录一致），无父图才回退首个变体花色
+    el.innerHTML = `<div class="pcimg"><img src="${esc(thumb(it.image||lead.image))}" alt="${esc(it.name)}" loading="lazy" decoding="async" onerror="${esc(thumbFallback(it.image||lead.image))}"${soldOut?' style="filter:grayscale(.9);opacity:.55"':''}>
       ${matTag}
       ${soldOut?'<div class="sans" style="position:absolute;top:8px;right:8px;background:#b54848;color:#fff;font-size:11px;padding:2px 10px;border-radius:3px;letter-spacing:.1em;z-index:2">SOLD OUT</div>':''}
       ${priceHtml}
