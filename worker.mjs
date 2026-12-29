@@ -2601,12 +2601,15 @@ export default {
       const cpMap = viewerCust ? await customerPriceMap(env, viewerCust.id) : {};
       out.tier = viewerTier;
       // 变体分组视图：同一 parent_sku 的行收成一张卡（父行自身带图，作为卡片主图）。
-      // parent_sku 为空的行各自独立成卡 —— 老数据行为完全不变。
+      // 2026-12-29 修复父行分裂：cleanProduct 规定 parent==sku 时父行 parent_sku 置空，
+      // 旧逻辑给父行开 'row:'+id 独立卡，导致「父花色 + 其余花色」拆成两张卡（如 3D Rose
+      // Pink 单独成卡、Red/Blue/白 另聚一卡）。改为 key = parent_sku || sku：父行按自身
+      // sku 与花色行同键聚合；无花色行的单品行 key=sku 仍各自成卡，老数据行为不变。
       // ?flat=1 返回扁平行（发布对账 / 管理后台用）。
       if (hasVariant && url.searchParams.get('flat') !== '1') {
         const byKey = new Map();
         for (const p of rows) {
-          const key = p.parent_sku ? String(p.parent_sku) : 'row:' + p.id;
+          const key = String(p.parent_sku || p.sku || ('row:' + p.id));
           let card = byKey.get(key);
           if (!card) {
             card = { key, parent_sku: p.parent_sku || '', id: p.id, name: p.name,
