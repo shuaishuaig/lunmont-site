@@ -2955,9 +2955,9 @@ function shopT(zh){
   try{ if(displayLang === 'zh' || displayLang === 'zh-CN') return zh; }catch(e){}
   return SHOP_EN[zh] || zh;
 }
-/* 商品卡名：中文模式用原名，其它模式优先英文名 */
+/* 商品卡名：中文模式优先 nameZh（product_seo.name_zh 回填），无则原名；其它模式优先英文名 */
 function shopName(it){
-  try{ if(displayLang === 'zh' || displayLang === 'zh-CN') return it && it.name || ''; }catch(e){}
+  try{ if(displayLang === 'zh' || displayLang === 'zh-CN') return (it && it.nameZh) || (it && it.name) || ''; }catch(e){}
   return (it && (it.nameEn || it.baseName)) || (it && it.name) || '';
 }
 /* 花色标签：非中文模式优先该 SKU 的英文名（后端 join product_seo.name_en） */
