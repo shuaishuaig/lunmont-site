@@ -2536,7 +2536,12 @@ document.addEventListener('input', e=>{
 
 /* 花色条显示方式：thumb=圆缩略图，dot=色点（颜色来自产品图实测，存在 products.color/color2）
    偏好存 localStorage，默认缩略图。 */
-let vMode = (function(){ try{ return localStorage.getItem('lm_vmode')||'thumb'; }catch(e){ return 'thumb'; } })();
+const IN_WORKBENCH = (function(){ try{ return window.top !== window.self; }catch(e){ return true; } })();
+let vMode = (function(){
+  if(!IN_WORKBENCH) return 'thumb';
+  try{ return localStorage.getItem('lm_vmode')||'thumb'; }catch(e){ return 'thumb'; }
+})();
+if(!IN_WORKBENCH){ var _vsw=document.getElementById('vModeSwitch'); if(_vsw) _vsw.style.display='none'; }
 function syncVMode(){
   document.querySelectorAll('#vModeSwitch button').forEach(b=>b.classList.toggle('on', b.dataset.vm===vMode));
 }
@@ -3010,16 +3015,20 @@ const FACET_ZH = {
 function facetVal(v){
   try{
     if(displayLang === 'zh' || displayLang === 'zh-CN'){ var t=String(v||'').trim(); return FACET_ZH[v] || FACET_ZH[t] || v; }
-    // 2026-12-29 第三语言（es/ru/ja…）：输出中文源词，交给 i18n.js 按中文键回译。
+    // 2026-12-29 第三语言（es/ru/ja…）：先回译中文源词，再查 i18n.js 字典（window.lmT）。
     // 此前直接吐 SHOP_EN/FACET_EN 英文，而语言包只收中文键 → 非英文界面漏英文。
-    if(displayLang !== 'en'){ var z=FACET_ZH[String(v||'').trim()]; if(z) return z; }
+    if(displayLang !== 'en'){
+      var z=FACET_ZH[String(v||'').trim()] || v;   // 英文材质值先回译成中文源词
+      var tr=(window.lmT && window.lmT(z)); return tr || z;
+    }
   }catch(e){}
   return FACET_EN[v] || v;
 }
 function shopT(zh){
   try{
     if(displayLang === 'zh' || displayLang === 'zh-CN') return zh;
-    if(displayLang !== 'en') return zh;   // 同上：第三语言出中文源词，i18n.js 回译
+    // 同上：第三语言查 i18n 字典（拼接文案靠这里，整节点匹配靠 MutationObserver）
+    if(displayLang !== 'en'){ var tr=(window.lmT && window.lmT(zh)); return tr || zh; }
   }catch(e){}
   return SHOP_EN[zh] || zh;
 }
@@ -3108,7 +3117,7 @@ function paintTree(){
     const sel = [...F[g.key]];
     // 有选中项的组自动展开；否则看记忆；默认收起
     const open = sel.length > 0 || !!dimOpen[g.key];
-    const sumTxt = sel.length ? (sel.length<=2 ? sel.join('、') : sel.length+' 项') : '';
+    const sumTxt = sel.length ? (sel.length<=2 ? sel.join('、') : sel.length+' '+shopT('项')) : '';
     html += `<div class="ct-dim${open?' open':''}" data-g="${g.key}">
       <button type="button" class="ct-dimh" aria-expanded="${open?'true':'false'}">
         <span class="ct-dimn">${shopT(g.title)}</span>
@@ -5345,6 +5354,9 @@ async function loadCatLanding(){
 queryToFilters();
 initFilterChrome();
 loadCatLanding();
+// 2026-12-29 i18n 字典就绪后重绘一次：拼接型文案（「190 款产品」「仅剩 3 件」）
+// 整节点匹配不到，靠 shopT 渲染时查 window.lmT，字典晚到必须补渲染。
+document.addEventListener('lm-dict-ready', ()=>{ try{ if(typeof liveItems!=='undefined') refresh(); }catch(e){} });
 
 /* 启动：登录态 + 购物车徽章 +（如有）PayPal 回跳在 ppReturn 里已处理 */
 paintCartBadge();
