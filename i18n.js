@@ -129,7 +129,8 @@
     if (RTL.indexOf(lang) >= 0) document.documentElement.dir = 'rtl';
     switcher(lang);
     if (lang === 'en') return;
-    fetch('/i18n/' + lang + '.json?v=20261229a', { credentials: 'same-origin' })
+    // 字典文件小（几十 KB）且更新频繁：时间戳参数绕过 CDN 缓存，保证发布即生效
+    fetch('/i18n/' + lang + '.json?t=' + Date.now(), { credentials: 'same-origin' })
       .then(function (r) { return r.ok ? r.text() : ''; })
       .then(function (t) {
         var d = parseDict(t);
