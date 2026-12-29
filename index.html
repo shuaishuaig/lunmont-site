@@ -991,7 +991,7 @@ body:not(.has-snaps) .hero .cap h1{text-shadow:none}
   <div class="logo" data-content-key="nav_brand">LUNMONT</div>
   <div class="links sans">
     <a href="#products" data-content-key="nav_products">Products / 产品展示</a>
-    <a href="/about">About</a>
+    <a href="/about" data-content-key="nav_about">About / 关于我们</a>
     <a href="#contact" data-content-key="nav_contact">Contact / 联系我们</a>
     <span class="lang-switch" id="langSwitch" aria-label="Language / 语言">
       <select id="langSelect" title="Display language / 展示语言" aria-label="Display language">
@@ -2623,9 +2623,9 @@ function render(items) {
     // 波D-1：售罄/低库存/MOQ 标记（服务端 card.sold_out / card.low_stock / card.moq）
     const soldOut = it.sold_out === true;
     let stockNote = '';
-    if (soldOut) stockNote = '<div class="stockbar sans" style="color:#b54848">Sold Out · inquire for restock</div>';
-    else if (Number(it.low_stock) > 0 && Number(it.low_stock) <= 10) stockNote = '<div class="stockbar sans" style="color:#c98a1b">Only '+it.low_stock+' left</div>';
-    const moqNote = (it.moq && it.moq > 1) ? '<div class="stockbar sans" style="color:#7d7770">MOQ '+it.moq+' pcs</div>' : '';
+    if (soldOut) stockNote = '<div class="stockbar sans" style="color:#b54848">'+shopT('售罄 · 可询价补货')+'</div>';
+    else if (Number(it.low_stock) > 0 && Number(it.low_stock) <= 10) stockNote = '<div class="stockbar sans" style="color:#c98a1b">'+shopT('仅剩')+' '+it.low_stock+' '+shopT('件')+'</div>';
+    const moqNote = (it.moq && it.moq > 1) ? '<div class="stockbar sans" style="color:#7d7770">MOQ '+it.moq+' '+shopT('件')+'</div>' : '';
     const priceHtml = editMode ? '' : (pv>0
       ? `<div class="pcprice sans">${disp(pv)}<i>${curTag()}${isWhole?' '+shopT('批发'):it.tier==='custom'?'':''}</i></div>`
       : `<div class="pcprice sans">${shopT('询价')}<i>INQ</i></div>`);
@@ -2921,6 +2921,7 @@ function countBy(field){
    card.nameEn / variant.nameEn），缺英文名回落中文原名。
    词表只覆盖商城 chrome（筛选/排序/卡片/登录等），营销文案仍由 D1 content 驱动。 */
 const SHOP_EN = {
+  '售罄 · 可询价补货':'Sold Out · inquire for restock', '仅剩':'Only', '件':'left',
   '筛选 / FILTER':'Filter', '清除全部筛选':'Clear all', '品类':'Category', '材质':'Material',
   '产品类型':'Type', '款式元素':'Style', '色系':'Color family', '规格':'Spec', '价格':'Price', '尺寸':'Size',
   '查看规格 ›':'View specs ›', '查看规格':'View specs', '款花色':'colors', '款产品':'products', '款':'items',
