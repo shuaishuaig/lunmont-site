@@ -2519,7 +2519,7 @@ export default {
         const r = await env.DB.prepare(
           'SELECT id, name, category, image, sku, parent_sku, color, color2, pattern, ' +
           'material, size_type, styles, family, price, price_wholesale ' +
-          'FROM products ORDER BY id DESC LIMIT 500'
+          'FROM products ORDER BY id DESC LIMIT 6000'
         ).all();
         rows = r.results || [];
       } catch (e) {
@@ -2528,21 +2528,21 @@ export default {
         try {
           const r = await env.DB.prepare(
             'SELECT id, name, category, image, sku, parent_sku, color, color2, pattern ' +
-            'FROM products ORDER BY id DESC LIMIT 500'
+            'FROM products ORDER BY id DESC LIMIT 6000'
           ).all();
           rows = r.results || [];
         } catch (e) {
           hasVariant = false; // 变体列未补齐 -> 退回老查询，产品区照常出数据
           try {
             const r = await env.DB.prepare(
-              'SELECT id, name, category, image, sku FROM products ORDER BY id DESC LIMIT 500'
+              'SELECT id, name, category, image, sku FROM products ORDER BY id DESC LIMIT 6000'
             ).all();
             rows = r.results || [];
           } catch (e1) {
             // 兜底：老 schema 只有四列时也要能出数据
             try {
               const r2 = await env.DB.prepare(
-                'SELECT id, name, category, image FROM products ORDER BY id DESC LIMIT 500'
+                'SELECT id, name, category, image FROM products ORDER BY id DESC LIMIT 6000'
               ).all();
               rows = r2.results || [];
             } catch (e2) {
@@ -2621,6 +2621,9 @@ export default {
             byKey.set(key, card);
           }
           // 卡级属性散落在各行时，哪行有值就用哪行（分类只写在其中一行也不会丢）
+          // 2026-12-29：父行（sku==key 且无 parent_sku）后到（id DESC 下花色行排前），
+          // 卡片主图必须用父行封面（=产品库 images[0]），覆盖建卡时首花色的图。
+          if (!p.parent_sku && String(p.sku || '') === key && p.image) card.image = p.image;
           if (!card.nameEn && p.nameEn) card.nameEn = p.nameEn;
           if (!card.nameZh && p.nameZh) card.nameZh = p.nameZh;
           if (!card.material && p.material) card.material = p.material;
