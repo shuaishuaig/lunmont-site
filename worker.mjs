@@ -101,6 +101,7 @@ const CONTENT_SCHEMA = `CREATE TABLE IF NOT EXISTS site_content (
 const PRODUCT_SEO_SCHEMA = `CREATE TABLE IF NOT EXISTS product_seo (
   sku TEXT PRIMARY KEY,
   name_en TEXT DEFAULT '',
+  name_zh TEXT DEFAULT '',
   slug TEXT DEFAULT '',
   description_en TEXT DEFAULT '',
   updated_at TEXT DEFAULT (datetime('now'))
@@ -1700,8 +1701,15 @@ const CATEGORY_GUIDE = {
   ]
 };
 
+let productSeoReady = false;
 async function ensureProductSeo(env) {
   await env.DB.prepare(PRODUCT_SEO_SCHEMA).run();
+  // 2026-12-29 中文模式修复：老表 CREATE IF NOT EXISTS 不会补列，显式 ALTER 加 name_zh。
+  // 列已存在时 SQLite 报错，catch 忽略；进程级 flag 避免每请求重复 ALTER。
+  if (!productSeoReady) {
+    try { await env.DB.prepare("ALTER TABLE product_seo ADD COLUMN name_zh TEXT DEFAULT ''").run(); } catch (e) {}
+    productSeoReady = true;
+  }
 }
 
 function seoTitle(p, seo) {
@@ -2421,9 +2429,36 @@ export default {
       }
     }
 
+    // 2026-12-29 中文名回填（中文模式修复）：只写 product_seo.name_zh，绝不碰 name_en。
+    // 复用 X-Admin-Key 门禁；ON CONFLICT 更新 name_zh，新建行 name_en 留空（英文卡名
+    // 已在 products.name，nameEn join 不到不影响英文模式）。
+    if (route === '/seo/name-zh' && method === 'POST') {
+      if (!(await checkAdmin(env, request))) return json({ error: 'unauthorized' }, 401);
+      let body;
+      try { body = await request.json(); } catch { return json({ error: 'invalid json' }, 400); }
+      const items = Array.isArray(body && body.items) ? body.items : null;
+      if (!items || !items.length || items.length > 300) return json({ error: 'items array 1..300 required' }, 400);
+      try {
+        await ensureProductSeo(env);
+        const stmts = [];
+        for (const it of items) {
+          const sku = String((it && it.sku) || '').trim().slice(0, 80);
+          const name_zh = String((it && it.name_zh) || '').trim().slice(0, 120);
+          if (!sku || !name_zh) continue;
+          stmts.push(env.DB.prepare(
+            "INSERT INTO product_seo (sku, name_zh, updated_at) VALUES (?, ?, datetime('now')) " +
+            "ON CONFLICT(sku) DO UPDATE SET name_zh=excluded.name_zh, updated_at=excluded.updated_at"
+          ).bind(sku, name_zh));
+        }
+        if (stmts.length) await env.DB.batch(stmts);
+        return json({ ok: true, saved: stmts.length });
+      } catch (e) {
+        return json({ error: 'save failed', detail: String(e && e.message || e).slice(0, 160) }, 500);
+      }
+    }
+
     // —— 管理登录校验（公开：登录本身就是换取校验结果）——
     // ⚠️ 登录页本体是静态文件 site/admin.html：CF 的 assets 层在 Worker 之前处理
-    // 无扩展名路径重写（/privacy.html -> /privacy），Worker 里返回 HTML 的裸路径会被
     // assets 先回 404，所以页面只能走静态文件，Worker 只保留这个 JSON 接口。
     if (route === '/admin/login' && method === 'POST') {
       let body;
@@ -2538,14 +2573,15 @@ export default {
       // 前端拿不到 nameEn 时保持旧行为（显示原名）。
       try {
         const sr = await env.DB.prepare(
-          "SELECT sku, name_en FROM product_seo WHERE name_en != ''").all();
+          "SELECT sku, name_en, name_zh FROM product_seo").all();
         const seoBySku = {};
         for (const s of (sr.results || [])) {
-          if (s.sku) seoBySku[String(s.sku).toLowerCase()] = s.name_en;
+          if (s.sku) seoBySku[String(s.sku).toLowerCase()] = s;
         }
         for (const p of rows) {
-          const ne = seoBySku[String(p.sku || '').toLowerCase()];
-          if (ne) p.nameEn = ne;
+          const se = seoBySku[String(p.sku || '').toLowerCase()];
+          if (se && se.name_en) p.nameEn = se.name_en;
+          if (se && se.name_zh) p.nameZh = se.name_zh;
         }
       } catch (e) { /* product_seo 缺表：降级为无英文名 */ }
       const out = { products: rows, grouped: hasVariant, taxonomy: hasTaxonomy };
@@ -2574,7 +2610,7 @@ export default {
           let card = byKey.get(key);
           if (!card) {
             card = { key, parent_sku: p.parent_sku || '', id: p.id, name: p.name,
-                     nameEn: p.nameEn || '',
+                     nameEn: p.nameEn || '', nameZh: p.nameZh || '',
                      category: p.category, image: p.image, sku: p.sku, variants: [],
                      material: p.material || '', size: p.size_type || '',
                      styles: p.styles ? String(p.styles).split(',').filter(Boolean) : [],
@@ -2583,6 +2619,7 @@ export default {
           }
           // 卡级属性散落在各行时，哪行有值就用哪行（分类只写在其中一行也不会丢）
           if (!card.nameEn && p.nameEn) card.nameEn = p.nameEn;
+          if (!card.nameZh && p.nameZh) card.nameZh = p.nameZh;
           if (!card.material && p.material) card.material = p.material;
           if (!card.size && p.size_type) card.size = p.size_type;
           if (!card.family && p.family) card.family = p.family;
@@ -2590,7 +2627,7 @@ export default {
             card.styles = String(p.styles).split(',').filter(Boolean);
           const opx = opsOf(p) || {};
           card.variants.push({
-            id: p.id, sku: p.sku, image: p.image, name: p.name, nameEn: p.nameEn || '',
+            id: p.id, sku: p.sku, image: p.image, name: p.name, nameEn: p.nameEn || '', nameZh: p.nameZh || '',
             color: p.color || '', color2: p.color2 || p.color || '',
             pattern: Number(p.pattern || 0) === 1, price: Number(p.price || 0),
             moq: Number(opx.moq || 0) || 0,
