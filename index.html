@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<!-- build-tag: 2026-12-24 shop-i18n-en -->
+<!-- build-tag: 2026-12-31 d1-kv-stale-guard -->
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Hair Clips & Hair Accessories Manufacturer | LUNMONT</title>
 <meta name="description" content="LUNMONT is a Yiwu hair clip and hair accessories manufacturer offering acetate clips, claw clips and custom wholesale orders with low MOQ. Request a quote today.">
@@ -1254,10 +1254,11 @@ Wholesale from Yiwu</h1>
 
 <script>
 const DEFAULTS = [
-  {id:'d1', name:'醋酸发夹', cat:'醋酸发夹', img:'assets/products/accessories/P261013095847-01.jpg'},
-  {id:'d2', name:'醋酸发夹', cat:'醋酸发夹', img:'assets/products/accessories/TJ901.jpg'},
-  {id:'d3', name:'花朵发夹', cat:'醋酸发夹', img:'assets/products/accessories/VW801.jpg'},
-  {id:'d4', name:'抓夹系列', cat:'醋酸发夹', img:'assets/products/accessories/XH101.jpg'},
+  // 2026-12-30 修字段名：toCard 读 image/category，旧写法 img/cat 导致兜底卡片 src 为空显示破图
+  {id:'d1', name:'醋酸发夹', category:'醋酸发夹', image:'assets/products/accessories/P261013095847-01.jpg'},
+  {id:'d2', name:'醋酸发夹', category:'醋酸发夹', image:'assets/products/accessories/TJ901.jpg'},
+  {id:'d3', name:'花朵发夹', category:'醋酸发夹', image:'assets/products/accessories/VW801.jpg'},
+  {id:'d4', name:'抓夹系列', category:'醋酸发夹', image:'assets/products/accessories/XH101.jpg'},
 ];
 let editMode = false;
 const $ = s => document.querySelector(s);
@@ -3683,6 +3684,8 @@ async function load(){
     const r=await api('/products?tier=auto');
     if(!r.ok) throw new Error(r.status);
     const d=await r.json();
+    // D1 报错时线上返回 200 + 空 products + detail 串 → 视为失败，走静态快照兜底
+    if (d && d.detail && !(d.cards&&d.cards.length) && !(d.products&&d.products.length)) throw new Error('empty');
     // 服务端按 parent_sku 聚合成 cards；老后端（无 cards 字段）自动退回扁平行
     liveItems = (d.cards && d.cards.length) ? d.cards : (d.products||[]);
     flatItems = d.products || liveItems;
@@ -3699,6 +3702,24 @@ async function load(){
     $('#loading').style.display='none';
     refresh();
   }catch(e){
+    // D1 配额/网络故障兜底：读随站发布的静态快照（纯 assets，不占 D1）。
+    // 快照由 tools/_site_products_snapshot.py 在每次部署前刷新。
+    try{
+      const sr=await fetch('/data-snapshot.json');
+      if(sr.ok){
+        const sd=await sr.json();
+        if((sd.cards&&sd.cards.length)||(sd.products&&sd.products.length)){
+          liveItems=(sd.cards&&sd.cards.length)?sd.cards:(sd.products||[]);
+          flatItems=sd.products||liveItems;
+          if(sd.display) document.body.classList.toggle('hide-names', !!sd.display.hideNames);
+          coverMode=(sd.display&&sd.display.coverMode==='sku')?'sku':'library';
+          lastTier='retail'; tierReady=true;
+          $('#loading').style.display='none';
+          refresh();
+          return;
+        }
+      }
+    }catch(e2){}
     $('#loading').style.display='none'; $('#error').style.display='block';
   }
 }
