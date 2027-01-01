@@ -890,7 +890,10 @@ const API_CACHE_TTL = {
 // colo 只挡同节点 KV 未命中时的重复。所以 colo 保持 300s（管理改后访客最坏 5 分钟
 // 见旧值），KV_TTL 提到 1 小时 + 写路径显式 purgeCache（秒级生效）。
 const COLO_TTL = 300;       // 每 colo 节点缓存 5 分钟
-const KV_TTL = 3600;        // KV 全局快照 1 小时：D1 穿透≈每 URL 每小时一次（全局共享）
+// 2027-01-01 额度守卫：KV_TTL 1h→24h。新鲜度由 bumpVer 版本换轨保证（写后秒级
+// 失效），TTL 只决定孤儿键清理与「无版本变更时的重读」——拉长后无变更日 D1
+// 穿透≈0。KV 免费读 10万/天（实测 363/天）、写 1000/天（实测 45/天），余量充足。
+const KV_TTL = 86400;       // KV 全局快照 24 小时：D1 穿透只随版本变更发生
 // SSR 落地页 HTML（/p /c /blog）专用长 TTL：内容低频变，爬虫长尾是 D1 头号黑洞。
 const SSR_KV_TTL = 86400;   // 24 小时（对应写路径 purge 后即时更新）
 // 2027-01-01 缓存键归一化：外部推广链接常带 utm_*/fbclid/gclid/?x= 等追踪/探针参数，
@@ -1064,6 +1067,73 @@ async function putR2Catalog(env, body) {
       pv: parseInt(o.products, 10) || 0, uv: parseInt(o.ui, 10) || 0, body
     }), { httpMetadata: { contentType: 'application/json' } });
   } catch (e) { /* R2 写失败不影响出数据 */ }
+}
+
+/* =====================================================================
+   2027-01-01 D1 目录 blob 快照（R2 的免开通平替，读链第四层）：
+   零售目录 JSON gzip+base64 分片存 settings 表（catalog_v 元行 + catalog_0..N）。
+   匿名 GET /api/products 在 D1 全表扫之前先点查这几行：
+   ~6000 行 → ~6 行（1000 倍）。写路径与 R2 同点触发（仅 D1 穿透成功产出后），
+   写额度 ~6 行/次（免费 10万/天，无压力）。版本绑定同 R2：bumpVer 后自动失效。
+   分片 ≤90KB/行，避开 D1 单语句 100KB 上限。
+   ===================================================================== */
+const CAT_CHUNK = 90000;
+async function gzipB64(str) {
+  const cs = new CompressionStream('gzip');
+  const buf = new Uint8Array(await new Response(new Blob([str]).stream().pipeThrough(cs)).arrayBuffer());
+  let bin = '';
+  for (let i = 0; i < buf.length; i += 8192) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 8192));
+  return btoa(bin);
+}
+async function ungzipB64(b64) {
+  const bin = atob(b64);
+  const buf = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+  const ds = new DecompressionStream('gzip');
+  return await new Response(new Blob([buf]).stream().pipeThrough(ds)).text();
+}
+async function matchCatalogBlob(env) {
+  if (!env || !env.DB) return null;
+  try {
+    const m = await env.DB.prepare("SELECT value FROM settings WHERE key='catalog_v'").first();
+    if (!m || !m.value) return null;
+    const meta = JSON.parse(m.value);
+    const o = await verMap(env);
+    if (!meta || typeof meta.n !== 'number' || meta.n < 1) return null;
+    if (meta.pv !== (parseInt(o.products, 10) || 0) || meta.uv !== (parseInt(o.ui, 10) || 0)) return null;
+    const keys = [];
+    for (let i = 0; i < meta.n; i++) keys.push('catalog_' + i);
+    const r = await env.DB.prepare(
+      "SELECT key, value FROM settings WHERE key IN (" + keys.map(() => '?').join(',') + ")"
+    ).bind(...keys).all();
+    const rows = r.results || [];
+    if (rows.length !== meta.n) return null;
+    const byKey = {};
+    for (const row of rows) byKey[row.key] = row.value;
+    let all = '';
+    for (let i = 0; i < meta.n; i++) { const c = byKey['catalog_' + i]; if (!c) return null; all += c; }
+    const body = await ungzipB64(all);
+    if (!body || body.indexOf('D1_ERROR') >= 0) return null;
+    return body;
+  } catch (e) { return null; }
+}
+async function putCatalogBlob(env, body) {
+  if (!env || !env.DB || !body || body.indexOf('D1_ERROR') >= 0) return;
+  try {
+    const b64 = await gzipB64(body);
+    if (b64.length > 8000000) return; // 异常膨胀保护
+    const n = Math.ceil(b64.length / CAT_CHUNK);
+    const o = await verMap(env);
+    const stmts = [env.DB.prepare(
+      "INSERT INTO settings (key, value) VALUES ('catalog_v', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+    ).bind(JSON.stringify({ pv: parseInt(o.products, 10) || 0, uv: parseInt(o.ui, 10) || 0, n }))];
+    for (let i = 0; i < n; i++) {
+      stmts.push(env.DB.prepare(
+        "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+      ).bind('catalog_' + i, b64.slice(i * CAT_CHUNK, (i + 1) * CAT_CHUNK)));
+    }
+    await env.DB.batch(stmts);
+  } catch (e) { /* blob 写失败不影响出数据 */ }
 }
 
 /* =====================================================================
@@ -2965,6 +3035,14 @@ export default {
             'X-Catalog-R2': '1' } });
           return putCache(ckey, r2Resp, env, url);
         }
+        // R2 未开通/未命中 → D1 blob 快照（~6 行点查替代 ~6000 行全表扫）
+        const blobBody = await matchCatalogBlob(env);
+        if (blobBody) {
+          const bResp = new Response(blobBody, { status: 200, headers: {
+            'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=' + age,
+            'X-Catalog-Blob': '1' } });
+          return putCache(ckey, bResp, env, url);
+        }
       }
       // ⚠️ 必须先跑迁移：变体列（parent_sku/color/color2/pattern）只在 ensureProducts 里补，
       // 之前 GET 不调用它 → 新列永远不存在 → 下面的 SELECT 报错 → 静默降级成老字段。
@@ -3159,9 +3237,13 @@ export default {
       out.display = { hideNames: (await readSetting(env, 'hide_names')) === '1',
                       coverMode: (await readSetting(env, 'cover_mode')) === 'sku' ? 'sku' : 'library' };
       const prodResp = json(out, 200, [], age);
-      // 回填 R2 目录快照（仅匿名零售视角、无 ?stats/flat、结果非错误空态）
+      // 回填 R2 目录快照 / D1 blob 快照（仅匿名零售视角、无 ?stats/flat、结果非错误空态）
       if (ckey && url.searchParams.get('tier') !== 'auto' && url.searchParams.get('stats') !== '1') {
-        try { await putR2Catalog(env, await prodResp.clone().text()); } catch (e) {}
+        try {
+          const catBody = await prodResp.clone().text();
+          await putR2Catalog(env, catBody);
+          await putCatalogBlob(env, catBody);
+        } catch (e) {}
       }
       return putCache(ckey, prodResp, env, url);
     }
