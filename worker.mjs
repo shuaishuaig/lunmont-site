@@ -1148,6 +1148,54 @@ async function auditLog(env, action, target, detail) {
   } catch (e) { /* 审计失败不阻断业务 */ }
 }
 
+// ---- 访客看板（2027-01-01）：D1 自建 PV/UV 采集 ----
+// 每次 HTML 页面 GET 旁路落一行（waitUntil，绝不影响响应）；visitor=sha256(ip+UA前120)
+// 前16位（不落明文 IP，GDPR 友好）。B2B 站流量低，日增几十行量级，D1 写入可忽略。
+// 保留 180 天（ensureVisits 冷启动清一次/进程）。GA4 是增强层，这里是零依赖底账。
+const VISITS_SCHEMA = `CREATE TABLE IF NOT EXISTS page_views (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  day TEXT NOT NULL,
+  path TEXT NOT NULL,
+  ref_host TEXT DEFAULT '',
+  country TEXT DEFAULT '',
+  device TEXT DEFAULT '',
+  visitor TEXT NOT NULL,
+  created_at TEXT DEFAULT (datetime('now'))
+)`;
+let visitsReady = false;
+async function ensureVisits(env) {
+  if (visitsReady) return;
+  await env.DB.prepare(VISITS_SCHEMA).run();
+  try { await env.DB.prepare('CREATE INDEX IF NOT EXISTS pv_day ON page_views (day)').run(); } catch (e) {}
+  try { await env.DB.prepare('CREATE INDEX IF NOT EXISTS pv_day_path ON page_views (day, path)').run(); } catch (e) {}
+  try { await env.DB.prepare("DELETE FROM page_views WHERE day < date('now','-180 day')").run(); } catch (e) {}
+  visitsReady = true;
+}
+// 爬虫/工具 UA 不记（bot 家族名 + 本机对账用的 curl/8.0 白名单 UA）
+const BOT_UA = /bot|crawl|spider|headless|python-requests|scrapy|go-http|axios|curl\/8\.0/i;
+async function recordVisit(env, request, path) {
+  try {
+    await ensureVisits(env);
+    const ip = request.headers.get('CF-Connecting-IP') || '0.0.0.0';
+    const ua = String(request.headers.get('User-Agent') || '');
+    const enc = new TextEncoder();
+    const h = await crypto.subtle.digest('SHA-256', enc.encode(ip + '|' + ua.slice(0, 120)));
+    const visitor = hexOf(h).slice(0, 16);
+    const ref = request.headers.get('Referer') || '';
+    let refHost = '';
+    try { refHost = ref ? String(new URL(ref).hostname || '').slice(0, 80) : ''; } catch (e) { refHost = ''; }
+    if (refHost && /(^|\.)lunmont\.(com|asia)$/i.test(refHost)) refHost = '(站内)';
+    const dev = /ipad|tablet/i.test(ua) ? 'tablet'
+      : (/mobile|iphone|android/i.test(ua) ? 'mobile' : 'desktop');
+    let country = String(request.headers.get('CF-IPCountry') || '').toUpperCase();
+    if (!/^[A-Z]{2}$/.test(country) || country === 'XX') country = '';
+    const day = new Date().toISOString().slice(0, 10);
+    await env.DB.prepare(
+      'INSERT INTO page_views (day, path, ref_host, country, device, visitor) VALUES (?,?,?,?,?,?)'
+    ).bind(day, String(path).slice(0, 160), refHost, country, dev, visitor).run();
+  } catch (e) { /* 埋点失败绝不影响页面 */ }
+}
+
 // 博客正文白名单净化（无 DOM 库，纯正则）：只放行常见排版标签 + 安全属性，
 // 其余整个标签剥掉。绝不允许 script/style/事件属性/javascript: URL。
 function sanitizePostHtml(raw) {
@@ -2415,10 +2463,18 @@ async function handleSeoApi(env, request, route, method) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const { method } = request;
     const url = new URL(request.url);
     const path = url.pathname;
+    // 访客看板：GET HTML 才记（admin 面板、非页面路径除外）。waitUntil 异步落库，
+    // 响应零延迟；recordVisit 内部全 try/catch，绝不拖垮页面。
+    const recordPageVisit = function (p) {
+      if (method !== 'GET' || !ctx || typeof ctx.waitUntil !== 'function') return;
+      if (BOT_UA.test(request.headers.get('User-Agent') || '')) return;
+      if (/^\/(admin|i18n\/|api\/)/i.test(p)) return;
+      ctx.waitUntil(recordVisit(env, request, p));
+    };
 
     // 2026-12-30 D1 读放大防护：挡「curl 全站扫描」——非白名单 curl UA 直接 403，不触 D1。
     // 白名单：本机工具 UA curl/8.0、带 X-Admin-Key 的调用、?flat=1/?seo=1 对账探测、登录客户 cookie。
@@ -2475,7 +2531,7 @@ export default {
             return new Response(null, { status: 301, headers: { 'Location': path + '/', 'Cache-Control': 'public, max-age=3600' } });
           }
           const r = await renderProductPage(env, decodeURIComponent(pm[1]));
-          if (r) return method === 'HEAD' ? new Response(null, { status: 200, headers: r.headers }) : r;
+          if (r) { recordPageVisit(path); return method === 'HEAD' ? new Response(null, { status: 200, headers: r.headers }) : r; }
         }
         const cm = path.match(/^\/c\/([^\/]+)\/?$/);
         if (cm) {
@@ -2483,7 +2539,7 @@ export default {
             return new Response(null, { status: 301, headers: { 'Location': path + '/', 'Cache-Control': 'public, max-age=3600' } });
           }
           const r = await renderCategoryPage(env, decodeURIComponent(cm[1]));
-          if (r) return method === 'HEAD' ? new Response(null, { status: 200, headers: r.headers }) : r;
+          if (r) { recordPageVisit(path); return method === 'HEAD' ? new Response(null, { status: 200, headers: r.headers }) : r; }
         }
         // 波E：博客 CMS —— /blog/ 列表、/blog/<slug>/ 详情，静态放行前拦截。
         // 原静态 site/blog.html 采购指南被 CMS 取代（run_worker_first=true，Worker 先命中）。
@@ -2491,7 +2547,7 @@ export default {
         // 绝不回退到旧静态页造成两套「博客」并存。
         if (path === '/blog' || path === '/blog/') {
           const r = await renderBlogList(env, request);
-          if (r) return method === 'HEAD' ? new Response(null, { status: 200, headers: r.headers }) : r;
+          if (r) { recordPageVisit(path); return method === 'HEAD' ? new Response(null, { status: 200, headers: r.headers }) : r; }
           // 无文章：放行给静态 blog.html（老采购指南继续在线）
         }
         const bm = path.match(/^\/blog\/([^\/]+)\/?$/);
@@ -2500,7 +2556,7 @@ export default {
             return new Response(null, { status: 301, headers: { 'Location': path + '/', 'Cache-Control': 'public, max-age=3600' } });
           }
           const r = await renderBlogPost(env, decodeURIComponent(bm[1]));
-          if (r) return method === 'HEAD' ? new Response(null, { status: 200, headers: r.headers }) : r;
+          if (r) { recordPageVisit(path); return method === 'HEAD' ? new Response(null, { status: 200, headers: r.headers }) : r; }
           // 文章不存在：落到后面的静态/404 回退逻辑
         }
       } catch (e) {
@@ -2515,6 +2571,7 @@ export default {
       // 全站西语：所有静态 HTML 注入同一个 i18n.js；它有 #langSwitch 时自动跳过。
       if (method !== 'HEAD' && res.status === 200 && !path.startsWith('/i18n/') &&
           /text\/html/i.test(res.headers.get('Content-Type') || '')) {
+        recordPageVisit(path);
         try {
           let html = await res.text();
           const hHtml = new Headers(res.headers);
@@ -3496,6 +3553,58 @@ export default {
           by_country: (byCountry.results || []).map(r => ({ country: r.country, orders: r.n, revenue: money(r.cents) })),
           by_pay: (byPay.results || []).map(r => ({ method: r.m, n: r.n })),
           top_sku: topSku
+        });
+      }
+
+      // 访客看板（2027-01-01）：page_views 聚合，口径与 /shop-admin/stats 一致。
+      // UV=distinct visitor；来源排除「(站内)」自环。纯读 GROUP BY，开销小。
+      if (route === '/shop-admin/visitors' && method === 'GET') {
+        const days = Math.max(7, Math.min(parseInt(url.searchParams.get('days') || '30', 10) || 30, 180));
+        try { await ensureVisits(env); } catch (e) { /* 建表失败下面查询会兜错 */ }
+        const since = "date('now','-" + (days - 1) + " day')";
+        const today = new Date().toISOString().slice(0, 10);
+        const daily = await env.DB.prepare(
+          'SELECT day, COUNT(*) AS pv, COUNT(DISTINCT visitor) AS uv FROM page_views ' +
+          'WHERE day >= ' + since + ' GROUP BY day ORDER BY day'
+        ).all();
+        const todayRow = await env.DB.prepare(
+          'SELECT COUNT(*) AS pv, COUNT(DISTINCT visitor) AS uv FROM page_views WHERE day=?'
+        ).bind(today).first();
+        const totRow = await env.DB.prepare(
+          'SELECT COUNT(*) AS pv, COUNT(DISTINCT visitor) AS uv FROM page_views WHERE day >= ' + since
+        ).first();
+        const topPages = await env.DB.prepare(
+          'SELECT path, COUNT(*) AS pv, COUNT(DISTINCT visitor) AS uv FROM page_views ' +
+          'WHERE day >= ' + since + ' GROUP BY path ORDER BY pv DESC LIMIT 15'
+        ).all();
+        const refs = await env.DB.prepare(
+          "SELECT CASE WHEN ref_host='' THEN '(直接访问)' ELSE ref_host END AS src, " +
+          'COUNT(*) AS pv, COUNT(DISTINCT visitor) AS uv FROM page_views ' +
+          'WHERE day >= ' + since + " AND ref_host <> '(站内)' " +
+          'GROUP BY src ORDER BY pv DESC LIMIT 12'
+        ).all();
+        const countries = await env.DB.prepare(
+          "SELECT CASE WHEN country='' THEN 'Unknown' ELSE country END AS c, " +
+          'COUNT(DISTINCT visitor) AS uv, COUNT(*) AS pv FROM page_views WHERE day >= ' + since +
+          ' GROUP BY c ORDER BY uv DESC LIMIT 12'
+        ).all();
+        const devices = await env.DB.prepare(
+          'SELECT device, COUNT(*) AS pv, COUNT(DISTINCT visitor) AS uv FROM page_views ' +
+          'WHERE day >= ' + since + ' GROUP BY device'
+        ).all();
+        let ga4 = '';
+        try { ga4 = String(await readSetting(env, 'ga4_id') || '').trim(); } catch (e) { ga4 = ''; }
+        const dsum = (daily.results || []);
+        return json({
+          ok: true, days: days, today: { pv: (todayRow && todayRow.pv) || 0, uv: (todayRow && todayRow.uv) || 0 },
+          totals: { pv: (totRow && totRow.pv) || 0, uv: (totRow && totRow.uv) || 0 },
+          daily: dsum.map(r => ({ d: r.day, pv: r.pv, uv: r.uv })),
+          top_pages: (topPages.results || []).map(r => ({ path: r.path, pv: r.pv, uv: r.uv })),
+          referrers: (refs.results || []).map(r => ({ src: r.src, pv: r.pv, uv: r.uv })),
+          countries: (countries.results || []).map(r => ({ country: r.c, uv: r.uv, pv: r.pv })),
+          devices: (devices.results || []).map(r => ({ device: r.device, pv: r.pv, uv: r.uv })),
+          ga4_id: ga4,
+          ga4Configured: !!ga4
         });
       }
 
