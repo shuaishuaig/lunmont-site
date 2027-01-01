@@ -2608,9 +2608,10 @@ async function renderSitemap(env) {
     xml += '  <url><loc>' + SEO_ORIGIN + u + '</loc><changefreq>' + f + '</changefreq><priority>' + pr + '</priority></url>\n';
   }
   const cats = [];
+  const lmMap = {};   // 2027-01-01 P2: /p/ 条目 <lastmod>
   const seenCat = new Set();
   for (const k of Object.keys(CATEGORY_I18N)) { cats.push('/c/' + CATEGORY_I18N[k].slug + '/'); seenCat.add(CATEGORY_I18N[k].slug); }
-  const rows = await env.DB.prepare('SELECT id, sku, name, category FROM products ORDER BY id DESC LIMIT 5000').all();
+  const rows = await env.DB.prepare('SELECT id, sku, name, category, updated_at FROM products ORDER BY id DESC LIMIT 5000').all();
   // 库内实际出现但未登记的类目也进 sitemap（与 renderCategoryPage 反查放开同口径）
   for (const p of (rows.results || [])) {
     const c = String(p.category || '').trim();
@@ -2618,7 +2619,8 @@ async function renderSitemap(env) {
     const sl = catI18n(c).slug;
     if (!seenCat.has(sl)) { seenCat.add(sl); cats.push('/c/' + sl + '/'); }
   }
-  const seoRows = await env.DB.prepare('SELECT sku, slug FROM product_seo').all();
+  // 2027-01-01 P2：带 updated_at 供 <lastmod>（Google 抓取优先级信号，省无效重访）
+  const seoRows = await env.DB.prepare('SELECT sku, slug, updated_at FROM product_seo').all();
   const seoBySku = {};
   for (const s of (seoRows.results || [])) if (s.sku) seoBySku[s.sku] = s;
   // 波D-1：定时下架的产品不进 sitemap（与 PDP 404 同口径，搜索引擎自动衰减）
@@ -2639,13 +2641,19 @@ async function renderSitemap(env) {
   } catch (e) { /* 表未建 = 无隐藏 */ }
   for (const p of (rows.results || [])) {
     if (opsHiddenSet.has(String(p.sku || '').toLowerCase())) continue;
-    cats.push('/p/' + encodeURIComponent(productSlug(p, seoBySku[p.sku])) + '/');
+    const purl = '/p/' + encodeURIComponent(productSlug(p, seoBySku[p.sku])) + '/';
+    // lastmod：SEO 行更新时间优先，回落 products.updated_at（日期部分）
+    const lmRaw = String((seoBySku[p.sku] && seoBySku[p.sku].updated_at) || p.updated_at || '').slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(lmRaw)) lmMap[purl] = lmRaw;
+    cats.push(purl);
   }
   // 2026-11-30 SEO 修复：URL 去重（sitemap 不允许重复 <loc>）
   const seenUrl = new Set();
   for (const u of cats) {
     if (seenUrl.has(u)) continue; seenUrl.add(u);
-    xml += '  <url><loc>' + SEO_ORIGIN + u + '</loc><changefreq>weekly</changefreq><priority>0.7</priority></url>\n';
+    xml += '  <url><loc>' + SEO_ORIGIN + u + '</loc>' +
+      (lmMap[u] ? '<lastmod>' + lmMap[u] + '</lastmod>' : '') +
+      '<changefreq>weekly</changefreq><priority>0.7</priority></url>\n';
   }
   xml += '</urlset>\n';
   return new Response(xml, {
