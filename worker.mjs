@@ -1082,6 +1082,11 @@ async function ensureReadIndexes(env) {
   if (_readIdxFailAt && Date.now() - _readIdxFailAt < 60000) return;
   const ddls = [
     'CREATE INDEX IF NOT EXISTS idx_products_sku_l ON products(lower(sku))',
+    // 2027-01-01 P0：花色组图查询 WHERE (parent_sku=? OR sku=?) 的 sku=? 半边
+    // 只有 lower(sku) 表达式索引，原列无索引 → SQLite 无法 index_union，
+    // 退化成大范围扫描（实测 442 行/次 × 2980 次 = 11.27M 行，一条查询吃掉 2 倍日额度）。
+    // 补原列索引后 OR 两支各自走索引取并集，单次读 ~442 行 → ~10 行。
+    'CREATE INDEX IF NOT EXISTS idx_products_sku ON products(sku)',
     'CREATE INDEX IF NOT EXISTS idx_products_parent ON products(parent_sku)',
     'CREATE INDEX IF NOT EXISTS idx_products_category ON products(category)',
     'CREATE INDEX IF NOT EXISTS idx_product_seo_slug_l ON product_seo(lower(slug))',
