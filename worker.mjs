@@ -886,15 +886,88 @@ const API_CACHE_TTL = {
   '/snaps': 300, '/snaps-layout': 300, '/display': 300, '/seo/categories': 300,
   '/seo/products': 300, '/layout': 300, '/hero': 300, '/shop/payment-config': 300
 };
-const COLO_TTL = 300;       // 每 colo 节点缓存 5 分钟（新鲜度）
-const KV_TTL = 1800;        // KV 全局快照 30 分钟：D1 穿透≈每 URL 每 30 分钟一次（全局共享）
+// 2027-01-01 额度守卫调优：读链是 colo → KV → D1，D1 穿透频率只由 KV_TTL 决定，
+// colo 只挡同节点 KV 未命中时的重复。所以 colo 保持 300s（管理改后访客最坏 5 分钟
+// 见旧值），KV_TTL 提到 1 小时 + 写路径显式 purgeCache（秒级生效）。
+const COLO_TTL = 300;       // 每 colo 节点缓存 5 分钟
+const KV_TTL = 3600;        // KV 全局快照 1 小时：D1 穿透≈每 URL 每小时一次（全局共享）
+// SSR 落地页 HTML（/p /c /blog）专用长 TTL：内容低频变，爬虫长尾是 D1 头号黑洞。
+const SSR_KV_TTL = 86400;   // 24 小时（对应写路径 purge 后即时更新）
+// 2027-01-01 缓存键归一化：外部推广链接常带 utm_*/fbclid/gclid/?x= 等追踪/探针参数，
+// 若原样进缓存键，每个唯一组合都是一次 D1 穿透（500 万行/天头号黑洞）。
+// 白名单只保留影响响应内容的业务参数，其余一律丢弃 → 追踪参数不再打穿缓存。
+const CACHE_QUERY_ALLOW = ['lang', 'locale', 'tier', 'cat', 'sty', 'sz', 'fam',
+                           'q', 'sort', 'style', 'size', 'family', 'page'];
+function canonicalQuery(url) {
+  let qs = '';
+  for (const k of CACHE_QUERY_ALLOW) {
+    for (const v of url.searchParams.getAll(k)) {
+      qs += (qs ? '&' : '') + encodeURIComponent(k) + '=' + encodeURIComponent(v);
+    }
+  }
+  return qs;
+}
 function anonCacheKey(request, url) {
   if (request.method !== 'GET') return null;
   if (parseCookies(request)[CUST_COOKIE]) return null;
   if (request.headers.get('X-Admin-Key') || request.headers.get('Authorization')) return null;
   // ?flat=1 / ?stats=1 是管理与对账视图，不缓存
   if (url.searchParams.get('flat') === '1' || url.searchParams.get('stats') === '1') return null;
-  try { return new Request(url.href, { method: 'GET' }); } catch (e) { return null; }
+  const qs = canonicalQuery(url);
+  try { return new Request(url.origin + url.pathname + (qs ? '?' + qs : ''), { method: 'GET' }); } catch (e) { return null; }
+}
+// 2027-01-01 P0-5：坏数据守卫升级——除 D1_ERROR 串外，再按响应结构判错：
+// 顶层带 detail 的「错误空态」（{products:[],detail}/{content:{},detail} 等）
+// 绝不写 colo/KV；HTML 响应体里没有该结构，走 content-type 分支跳过。
+function isBadCacheBody(resp, body0) {
+  if (resp.status !== 200) return true;
+  if (body0.indexOf("D1_ERROR") >= 0) return true;
+  const ct = resp.headers.get('Content-Type') || '';
+  if (ct.indexOf('json') < 0) return false;
+  try {
+    const j0 = JSON.parse(body0);
+    if (j0 && typeof j0 === 'object' && !Array.isArray(j0) && j0.detail !== undefined) return true;
+  } catch (e) { return true; }
+  return false;
+}
+// 2027-01-01 P0-3 缓存失效=分族版本号盐。KV 快照键里嵌「族:版本」，管理写路径
+// bumpVer(family) 一次 KV 写 → 该族全部快照即时换轨（旧条目 TTL 自然过期），
+// 比逐个 delete 省 KV 写额度。族分三档，避免「改一个产品把 5000 个 PDP 快照全打穿」：
+//   products：/api/products|display|seo* + SSR /p /c（商品写才失效）
+//   posts：   /blog* + CMS 写
+//   ui：      content/styles/layout/snaps/hero/payment-config（版式文案写失效）
+// sitemap 依赖 products+posts，键带两族版本组合。
+// isolate 内 15s memo：访客读链每请求最多多 1 次 KV get（免费 10 万/日充裕）。
+let _ver = { obj: null, ts: 0 };
+async function verMap(env) {
+  if (!env || !env.KV) return {};
+  const now = Date.now();
+  if (_ver.obj && now - _ver.ts < 15000) return _ver.obj;
+  let o = {};
+  try { o = JSON.parse(await env.KV.get('ver') || '{}') || {}; } catch (e) { o = {}; }
+  _ver = { obj: o, ts: now };
+  return o;
+}
+async function bumpVer(env, fam) {
+  if (!env || !env.KV) return;
+  let o = {};
+  try { o = JSON.parse(await env.KV.get('ver') || '{}') || {}; } catch (e) {}
+  o[fam] = (parseInt(o[fam], 10) || 0) + 1;
+  try { await env.KV.put('ver', JSON.stringify(o)); } catch (e) { return; }
+  _ver = { obj: o, ts: Date.now() };
+}
+function famOf(path) {
+  if (/^\/api\/(products|display|seo)/.test(path) || /^\/(p|c)\//.test(path)) return 'products';
+  if (/^\/blog/.test(path) || /^\/api\/(blog|posts)/.test(path)) return 'posts';
+  return 'ui';
+}
+async function verFor(env, path) {
+  const o = await verMap(env);
+  if (path === '/sitemap.xml' || path === '/sitemap') {
+    return 'P' + (parseInt(o.products, 10) || 0) + 'B' + (parseInt(o.posts, 10) || 0);
+  }
+  const f = famOf(path);
+  return f + ':' + (parseInt(o[f], 10) || 0);
 }
 async function putCache(ckey, resp, env, url) {
   if (!ckey) return resp;
@@ -902,7 +975,7 @@ async function putCache(ckey, resp, env, url) {
   // colo/KV —— 否则错误空表霸占缓存窗口，站点整段显示空产品且不再重试。
   let body0 = null;
   try { body0 = await resp.clone().text(); } catch (e) { return resp; }
-  if (resp.status !== 200 || body0.indexOf("D1_ERROR") >= 0) return resp;
+  if (isBadCacheBody(resp, body0)) return resp;
   // colo 缓存条目用长 TTL（COLO_TTL），与返回给浏览器的短 max-age 解耦：
   // 克隆改写 Cache-Control 再 put，原响应（带浏览器 max-age）照常返回。
   try {
@@ -914,13 +987,33 @@ async function putCache(ckey, resp, env, url) {
   // 降到「全局每 KV_TTL 一次」。额度爆了也照常回吐旧数据 → 站点不空、无重试风暴。
   try {
     if (env && env.KV && url) {
-      await env.KV.put(kvKey(url), body0, { expirationTtl: KV_TTL,
+      await env.KV.put(kvKey(url, await verFor(env, url.pathname)), body0, { expirationTtl: KV_TTL,
         metadata: { ct: resp.headers.get('Content-Type') || 'application/json' } });
     }
   } catch (e) { /* KV 写失败不影响出数据 */ }
   return resp;
 }
-function kvKey(url) { return "g:" + url.pathname + "?" + url.search; }
+// SSR HTML 专用写入（KV TTL 更长；colo 仍用 COLO_TTL，putCache 统一处理）
+async function putSsrCache(ckey, resp, env, url) {
+  if (!ckey) return resp;
+  let body0 = null;
+  try { body0 = await resp.clone().text(); } catch (e) { return resp; }
+  if (resp.status !== 200 || body0.indexOf("D1_ERROR") >= 0) return resp;
+  try {
+    const h = new Headers(resp.headers);
+    h.set('Cache-Control', 'public, max-age=' + COLO_TTL);
+    await caches.default.put(ckey, new Response(body0, { status: resp.status, headers: h }));
+  } catch (e) {}
+  try {
+    if (env && env.KV && url) {
+      await env.KV.put(kvKey(url, await verFor(env, url.pathname)), body0, { expirationTtl: SSR_KV_TTL,
+        metadata: { ct: 'text/html; charset=utf-8' } });
+    }
+  } catch (e) {}
+  return resp;
+}
+// KV 键同样归一化，与 anonCacheKey 口径一致（去追踪参数）
+function kvKey(url, v) { return "g:" + (v || 'ui:0') + ":" + url.pathname + "?" + canonicalQuery(url); }
 // 从 colo 缓存读（命中即返回，不再打 D1）
 async function matchCache(ckey) {
   if (!ckey) return null;
@@ -930,7 +1023,7 @@ async function matchCache(ckey) {
 async function matchKv(env, url, ckey) {
   if (!env || !env.KV || !ckey) return null;
   try {
-    const v = await env.KV.getWithMetadata(kvKey(url), { type: 'text' });
+    const v = await env.KV.getWithMetadata(kvKey(url, await verFor(env, url.pathname)), { type: 'text' });
     if (v == null || typeof v.value !== 'string') return null;
     const h = new Headers({ 'Content-Type': (v.metadata && v.metadata.ct) || 'application/json',
                             'Cache-Control': 'public, max-age=' + COLO_TTL,
@@ -939,6 +1032,38 @@ async function matchKv(env, url, ckey) {
     try { await caches.default.put(ckey, r.clone()); } catch (e) { /* 回填失败无妨 */ }
     return r;
   } catch (e) { return null; }
+}
+
+/* =====================================================================
+   2027-01-01 R2 目录快照（免费额度平替，可选降级）：
+   R2 读按「对象请求次数」计（免费 1000万次/月），不按行。把 /api/products
+   匿名零售全量响应（单次 ~6000 行 D1 全表扫）存成单个 R2 对象，
+   访客读一次只算 1 次 R2 Class B，D1 行读归零。
+   env.R2 未绑定时全部跳过，自动降级回 D1/colO/KV，零风险。
+   版本绑定 products+ui 族：任一族 bumpVer 后旧快照自动失效，无需删除。
+   ===================================================================== */
+const R2_CATALOG_KEY = 'catalog/retail.json';
+async function matchR2Catalog(env) {
+  if (!env || !env.R2) return null;
+  try {
+    const obj = await env.R2.get(R2_CATALOG_KEY);
+    if (!obj) return null;
+    const w = JSON.parse(await obj.text());
+    const o = await verMap(env);
+    if (!w || typeof w.body !== 'string') return null;
+    if (w.pv !== (parseInt(o.products, 10) || 0) || w.uv !== (parseInt(o.ui, 10) || 0)) return null;
+    if (w.body.indexOf('D1_ERROR') >= 0) return null;
+    return w.body;
+  } catch (e) { return null; }
+}
+async function putR2Catalog(env, body) {
+  if (!env || !env.R2 || !body || body.indexOf('D1_ERROR') >= 0) return;
+  try {
+    const o = await verMap(env);
+    await env.R2.put(R2_CATALOG_KEY, JSON.stringify({
+      pv: parseInt(o.products, 10) || 0, uv: parseInt(o.ui, 10) || 0, body
+    }), { httpMetadata: { contentType: 'application/json' } });
+  } catch (e) { /* R2 写失败不影响出数据 */ }
 }
 
 /* =====================================================================
@@ -1140,7 +1265,21 @@ const ADMIN_AUDIT_SCHEMA = `CREATE TABLE IF NOT EXISTS admin_audit (
   created_at TEXT DEFAULT (datetime('now'))
 )`;
 
+function famOfRoute(rt) {
+  if (/^\/(products|seo)/.test(rt) || /^\/display/.test(rt) ||
+      /^\/shop-admin\/(product-ops|gallery|customer-prices)/.test(rt)) return 'products';
+  if (/^\/shop-admin\/post/.test(rt)) return 'posts';
+  if (/^\/shop-admin\/(sitecheck|inquiries)/.test(rt) || /^\/inquiries/.test(rt) ||
+      /^\/admin\//.test(rt) || /^\/shop\//.test(rt) || /^\/ai-/.test(rt)) return '';
+  return 'ui';
+}
 async function auditLog(env, action, target, detail) {
+  try {
+    if (env && env._wr) {
+      const f = famOfRoute(env._wr);
+      if (f) await bumpVer(env, f);
+    }
+  } catch (e) {}
   try {
     await env.DB.prepare('INSERT INTO admin_audit (action, target, detail) VALUES (?, ?, ?)')
       .bind(String(action || '').slice(0, 40), String(target || '').slice(0, 120),
@@ -1624,15 +1763,25 @@ function loginFailRecord(ip, email) {
   if (loginFails.size > 5000) loginFails.clear();
 }
 
+// 2027-01-01 P0-4 加固：①恒定时间比较（防时序侧信道，项目自带 constEqual）；
+// ②isolate memoize 60s——此前每次管理请求（含爆破尝试）固定烧 1 行 D1 读，
+// 攻击者可借爆破打穿每日读额度。换密钥接口写成功后会立即清缓存。
+let _admMemo = { at: 0, val: null };
+async function adminKeyOf(env) {
+  const now = Date.now();
+  if (_admMemo.val !== null && now - _admMemo.at < 60000) return _admMemo.val;
+  try {
+    const r = await env.DB.prepare("SELECT value FROM settings WHERE key='admin_key'").first();
+    _admMemo = { at: now, val: (r && r.value) || '' };
+    return _admMemo.val;
+  } catch (e) { return null; }   // D1 读失败：不缓存，下次重试
+}
 async function checkAdmin(env, request) {
   const key = request.headers.get('X-Admin-Key') || '';
   if (!key) return false;
-  try {
-    const r = await env.DB.prepare("SELECT value FROM settings WHERE key='admin_key'").first();
-    return !!r && r.value === key;
-  } catch (e) {
-    return false;
-  }
+  const cur = await adminKeyOf(env);
+  if (cur === null) return false;
+  return constEqual(cur, key);
 }
 
 async function ensureContent(env) {
@@ -2366,7 +2515,7 @@ async function renderBlogPost(env, slug) {
     'article blockquote{border-left:3px solid #9a7b4f;margin:16px 0;padding:6px 18px;color:#5c554c;background:#f8f4ec}';
   return new Response(
     seoPageHead(title, desc, canonical, schema, { ogType: 'article', ogImage: cover || undefined, head: await analyticsHead(env) })
-      .replace('</style>', extraCss + '</style>') + body + seoPageFoot(), {
+      .replace(/<\/style>\s*$/, extraCss + '</style>') + body + seoPageFoot(), {
     status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=1800' }
   });
 }
@@ -2457,6 +2606,7 @@ async function handleSeoApi(env, request, route, method) {
       ).bind(sku, name_en, slug, description_en));
     }
     if (stmts.length) await env.DB.batch(stmts);
+    await bumpVer(env, 'products');
     return json({ ok: true, saved: stmts.length });
   }
   return null;
@@ -2507,21 +2657,35 @@ export default {
     // 2026-11-22 SEO 落地页：必须在静态资源放行之前拦截。
     // CF Workers Static Assets 的路由优先级：Worker 先跑，只有 Worker 放行才查 assets。
     // 路径用 /p/ /c/ 全新前缀，绝不与现有页面（/products /privacy）冲突。
+    // 2027-01-01 P0-2：SSR 落地页（/p /c /blog /sitemap）统一走 colo+KV 双层缓存。
+    // 此前只有 sitemap 有缓存，5000+ 产品 URL 的爬虫长尾完全裸穿 D1（单次 150-800 行读），
+    // 是日读额度的头号黑洞。缓存键归一去 query（SSR 内容与 ?lang 无关，英文版式权威）；
+    // 登录客户/管理员不吃此层（SSR 页面无个性化内容，但保守起见 cookie 命中直接穿透）。
+    const ssrCacheGet = async function (p) {
+      if (request.headers.get('X-Admin-Key')) return { hit: null };
+      if ((request.headers.get('Cookie') || '').indexOf(CUST_COOKIE + '=') >= 0) return { hit: null };
+      const su = new URL(request.url); su.search = '';
+      const skey = new Request(su.href, { method: 'GET' });
+      const hit = await matchCache(skey);
+      if (hit) return { hit, su, skey, fromColo: true };
+      const kvHit = await matchKv(env, su, skey);
+      if (kvHit) return { hit: kvHit, su, skey };
+      return { hit: null, su, skey };
+    };
+    const ssrCachePut = async function (slot, r) {
+      if (!slot || !slot.skey) return;
+      try { await putSsrCache(slot.skey, r.clone(), env, slot.su); } catch (e) {}
+    };
     if (method === 'GET' || method === 'HEAD') {
       try {
         if (path === '/sitemap.xml' || path === '/sitemap') {
           // 2026-12-31 D1 额度守卫：sitemap 一次读 products+product_seo+
           // product_ops+posts ≈ 9000 行，爬虫高频命中之前完全裸奔。
           // 走 colo+KV 双层（同 /api 口径），1 小时全局最多穿透一次。
-          const su = new URL(request.url);
-          su.search = ''; // 缓存键归一：?c=1 之类的穿透参数不产生多份快照
-          const skey = new Request(su.href, { method: 'GET' });
-          const shit = await matchCache(skey);
-          if (shit) return method === 'HEAD' ? new Response(null, { status: 200, headers: shit.headers }) : shit;
-          const skv = await matchKv(env, su, skey);
-          if (skv) return method === 'HEAD' ? new Response(null, { status: 200, headers: skv.headers }) : skv;
+          const st = await ssrCacheGet(path);
+          if (st.hit) return method === 'HEAD' ? new Response(null, { status: 200, headers: st.hit.headers }) : st.hit;
           const r = await renderSitemap(env);
-          await putCache(skey, r.clone(), env, su);
+          await ssrCachePut(st, r);
           return method === 'HEAD' ? new Response(null, { status: 200, headers: r.headers }) : r;
         }
         const pm = path.match(/^\/p\/([^\/]+)\/?$/);
@@ -2530,24 +2694,32 @@ export default {
           if (!path.endsWith('/')) {
             return new Response(null, { status: 301, headers: { 'Location': path + '/', 'Cache-Control': 'public, max-age=3600' } });
           }
+          const stp = await ssrCacheGet(path);
+          if (stp.hit) { recordPageVisit(path); return method === 'HEAD' ? new Response(null, { status: 200, headers: stp.hit.headers }) : stp.hit; }
           const r = await renderProductPage(env, decodeURIComponent(pm[1]));
-          if (r) { recordPageVisit(path); return method === 'HEAD' ? new Response(null, { status: 200, headers: r.headers }) : r; }
+          if (r) { await ssrCachePut(stp, r); recordPageVisit(path); return method === 'HEAD' ? new Response(null, { status: 200, headers: r.headers }) : r; }
         }
         const cm = path.match(/^\/c\/([^\/]+)\/?$/);
         if (cm) {
           if (!path.endsWith('/')) {
             return new Response(null, { status: 301, headers: { 'Location': path + '/', 'Cache-Control': 'public, max-age=3600' } });
           }
+          const stc = await ssrCacheGet(path);
+          if (stc.hit) { recordPageVisit(path); return method === 'HEAD' ? new Response(null, { status: 200, headers: stc.hit.headers }) : stc.hit; }
           const r = await renderCategoryPage(env, decodeURIComponent(cm[1]));
-          if (r) { recordPageVisit(path); return method === 'HEAD' ? new Response(null, { status: 200, headers: r.headers }) : r; }
+          if (r) { await ssrCachePut(stc, r); recordPageVisit(path); return method === 'HEAD' ? new Response(null, { status: 200, headers: r.headers }) : r; }
         }
         // 波E：博客 CMS —— /blog/ 列表、/blog/<slug>/ 详情，静态放行前拦截。
         // 原静态 site/blog.html 采购指南被 CMS 取代（run_worker_first=true，Worker 先命中）。
         // 注意：拦截失败（无已发布文章）时仍照常返回列表页（空态有引导文案），
         // 绝不回退到旧静态页造成两套「博客」并存。
         if (path === '/blog' || path === '/blog/') {
+          // 草稿/带参视图不缓存（缓存键归一会吞掉 query），仅纯路径走双层缓存
+          const blCacheable = !(url.search || '').replace(/[?&]$/, '');
+          const stb = blCacheable ? await ssrCacheGet(path) : { hit: null };
+          if (stb.hit) { recordPageVisit(path); return method === 'HEAD' ? new Response(null, { status: 200, headers: stb.hit.headers }) : stb.hit; }
           const r = await renderBlogList(env, request);
-          if (r) { recordPageVisit(path); return method === 'HEAD' ? new Response(null, { status: 200, headers: r.headers }) : r; }
+          if (r) { if (blCacheable) await ssrCachePut(stb, r); recordPageVisit(path); return method === 'HEAD' ? new Response(null, { status: 200, headers: r.headers }) : r; }
           // 无文章：放行给静态 blog.html（老采购指南继续在线）
         }
         const bm = path.match(/^\/blog\/([^\/]+)\/?$/);
@@ -2555,12 +2727,26 @@ export default {
           if (!path.endsWith('/')) {
             return new Response(null, { status: 301, headers: { 'Location': path + '/', 'Cache-Control': 'public, max-age=3600' } });
           }
+          const stbp = await ssrCacheGet(path);
+          if (stbp.hit) { recordPageVisit(path); return method === 'HEAD' ? new Response(null, { status: 200, headers: stbp.hit.headers }) : stbp.hit; }
           const r = await renderBlogPost(env, decodeURIComponent(bm[1]));
-          if (r) { recordPageVisit(path); return method === 'HEAD' ? new Response(null, { status: 200, headers: r.headers }) : r; }
+          if (r) { await ssrCachePut(stbp, r); recordPageVisit(path); return method === 'HEAD' ? new Response(null, { status: 200, headers: r.headers }) : r; }
           // 文章不存在：落到后面的静态/404 回退逻辑
         }
       } catch (e) {
         // SEO 页渲染失败绝不影响主站：放行给静态资源/原有逻辑
+      }
+    }
+
+    // 2027-01-01 源文件卫生（P0）：部署目录里的后端源码/备份/内部配置绝不对外回吐。
+    // wrangler 该版本 assets 无 exclude 字段，worker 先跑（run_worker_first:true）直接拦 404。
+    // /products.js 是已下线的旧静态产品包（首页现走 /api + /data-snapshot.json），一并封死。
+    if (method === 'GET' || method === 'HEAD') {
+      if (/^\/(worker\.mjs|site-config\.json|README\.md|products\.js)$/i.test(path) ||
+          /\.bak([-.]|$)/i.test(path) || /\.backup$/i.test(path) ||
+          path.startsWith('/.wrangler/') || path.startsWith('/_site_retired')) {
+        return new Response('Not Found', { status: 404,
+          headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
       }
     }
 
@@ -2627,6 +2813,15 @@ export default {
       return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
     }
     const route = path.slice(4); // after /api
+    env._wr = route;  // 2027-01-01: auditLog 写后缓存失效按路由分族
+    // 2027-01-01 安全加固：密钥若仍是出厂默认 lunmont2026，除「换密钥/登录」外
+    // 所有写接口一律 403（adminKeyOf 有 60s memoize，成本≈0）。当前线上密钥已换，
+    // 此项只防「重置/回退到出厂值」后的裸奔窗口。
+    if (method !== 'GET' && method !== 'HEAD' && route !== '/admin/key' && route !== '/admin/login' &&
+        !route.startsWith('/inquiries') && !route.startsWith('/shop/')) {
+      const ak = await adminKeyOf(env);
+      if (ak === 'lunmont2026') return json({ error: 'default admin key in use — rotate via /api/admin/key' }, 403);
+    }
 
     // D1 读放大守卫：公开 GET 先查 colo 缓存（详见 API_CACHE_TTL 注释）
     const ttl = API_CACHE_TTL[route] || 0;
@@ -2697,6 +2892,7 @@ export default {
           ).bind(sku, name_zh));
         }
         if (stmts.length) await env.DB.batch(stmts);
+        await bumpVer(env, 'products');
         return json({ ok: true, saved: stmts.length });
       } catch (e) {
         return json({ error: 'save failed', detail: String(e && e.message || e).slice(0, 160) }, 500);
@@ -2745,6 +2941,7 @@ export default {
           "INSERT INTO settings (key, value) VALUES ('admin_key', ?) " +
           'ON CONFLICT(key) DO UPDATE SET value=excluded.value'
         ).bind(nk).run();
+        _admMemo = { at: 0, val: null };
         return json({ ok: true, hint: '请立即用新密钥重新登录，并更新工作站 .platform_keys.json::siteAdminKey' });
       } catch (e) {
         return json({ error: 'key change failed', detail: String(e && e.message || e).slice(0, 120) }, 500);
@@ -2752,6 +2949,18 @@ export default {
     }
 
     if (route === '/products' && method === 'GET') {
+      // 2027-01-01 R2 目录快照：匿名零售视角在 D1 之前优先读 R2（1 次对象读替代 ~6000 行全表扫）。
+      // 仅 ckey 存在（匿名/无 flat|stats/无 admin|cust cookie）且非 tier=auto 时命中，
+      // 绝不让批发专属价或管理视图吃到公开快照。命中再回填 colo+KV，跨 colo 也不再打 D1。
+      if (ckey && url.searchParams.get('tier') !== 'auto') {
+        const r2Body = await matchR2Catalog(env);
+        if (r2Body) {
+          const r2Resp = new Response(r2Body, { status: 200, headers: {
+            'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=' + age,
+            'X-Catalog-R2': '1' } });
+          return putCache(ckey, r2Resp, env, url);
+        }
+      }
       // ⚠️ 必须先跑迁移：变体列（parent_sku/color/color2/pattern）只在 ensureProducts 里补，
       // 之前 GET 不调用它 → 新列永远不存在 → 下面的 SELECT 报错 → 静默降级成老字段。
       // 迁移失败也绝不阻塞出数据：catch 住继续走老查询。
@@ -2944,13 +3153,24 @@ export default {
       // 默认 'library' → 用产品库封面（父行 images[0]，与选品目录一致）。
       out.display = { hideNames: (await readSetting(env, 'hide_names')) === '1',
                       coverMode: (await readSetting(env, 'cover_mode')) === 'sku' ? 'sku' : 'library' };
-      return putCache(ckey, json(out, 200, [], age), env, url);
+      const prodResp = json(out, 200, [], age);
+      // 回填 R2 目录快照（仅匿名零售视角、无 ?stats/flat、结果非错误空态）
+      if (ckey && url.searchParams.get('tier') !== 'auto' && url.searchParams.get('stats') !== '1') {
+        try { await putR2Catalog(env, await prodResp.clone().text()); } catch (e) {}
+      }
+      return putCache(ckey, prodResp, env, url);
     }
 
     if (route === '/display' && method === 'GET') {
       // 公开可读:前台渲染时查询;只回布尔展示开关,无敏感信息
-      return putCache(ckey, json({ hideNames: (await readSetting(env, 'hide_names')) === '1',
-                    coverMode: (await readSetting(env, 'cover_mode')) === 'sku' ? 'sku' : 'library' }, 200, [], age), env, url);
+      // 2027-01-01 P1-4：两次串行 readSetting 合并为单条 IN 查询（省 1 次 D1 往返）
+      let dMap = {};
+      try {
+        const dr = await env.DB.prepare("SELECT key, value FROM settings WHERE key IN ('hide_names','cover_mode')").all();
+        for (const r0 of (dr.results || [])) dMap[r0.key] = r0.value;
+      } catch (e) {}
+      return putCache(ckey, json({ hideNames: dMap.hide_names === '1',
+                    coverMode: dMap.cover_mode === 'sku' ? 'sku' : 'library' }, 200, [], age), env, url);
     }
     if (route === '/display' && method === 'POST') {
       if (!(await checkAdmin(env, request))) return json({ error: 'unauthorized' }, 401);
@@ -2967,6 +3187,7 @@ export default {
           "INSERT INTO settings (key, value) VALUES ('cover_mode', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
         ).bind(cm).run();
       }
+      await bumpVer(env, 'products'); await bumpVer(env, 'ui');
       return json({ ok: true, hideNames: v === '1', coverMode: cm });
     }
 
@@ -3212,7 +3433,13 @@ export default {
       if (route === '/shop/payment-config' && method === 'GET') {
         const wire = { enabled: false };
         try {
-          const raw = await readSetting(env, 'shop_wire_config');
+          const cfgMap = {};
+          try {
+            const cr = await env.DB.prepare(
+              "SELECT key, value FROM settings WHERE key IN ('shop_wire_config','paypal_client_id','paypal_secret','display_fx')").all();
+            for (const r0 of (cr.results || [])) cfgMap[r0.key] = r0.value;
+          } catch (e) {}
+          const raw = cfgMap.shop_wire_config || '';
           if (raw) {
             const w = JSON.parse(raw);
             wire.enabled = !!w.enabled;
@@ -3224,15 +3451,15 @@ export default {
         } catch (e) {}
         let paypal = false, ppCid = '';
         try {
-          ppCid = await readSetting(env, 'paypal_client_id');
-          paypal = !!(ppCid && await readSetting(env, 'paypal_secret'));
+          ppCid = cfgMap.paypal_client_id || '';
+          paypal = !!(ppCid && cfgMap.paypal_secret);
         } catch (e) {}
         // client-id 可公开（PayPal SDK 本来就写在页面 URL 上）；secret 绝不外传
         // 波F：多币种「仅展示」换算表。USD 永远是结算权威，这里只给前台显示用；
         // 未配置时返回空对象，前端只显示 USD。at = 汇率取值日期（过期提示）。
         let fx = {};
         try {
-          const rawFx = await readSetting(env, 'display_fx');
+          const rawFx = cfgMap.display_fx || '';
           if (rawFx) fx = JSON.parse(rawFx);
         } catch (e) { fx = {}; }
         return putCache(ckey, json({ wire, paypalEnabled: paypal, paypalClientId: paypal ? ppCid : '',
@@ -4137,6 +4364,7 @@ export default {
           "INSERT INTO settings (key, value) VALUES ('layout_json', ?) " +
           'ON CONFLICT(key) DO UPDATE SET value=excluded.value'
         ).bind(JSON.stringify(clean)).run();
+        await bumpVer(env, 'ui');
         return json({ ok: true, order: clean.order.length, custom: Object.keys(clean.custom).length });
       } catch (e) {
         return json({ error: 'layout save failed', detail: String(e && e.message || e).slice(0, 160) }, 500);
@@ -4145,6 +4373,7 @@ export default {
     if (route === '/layout' && method === 'DELETE') {
       try {
         await env.DB.prepare("DELETE FROM settings WHERE key='layout_json'").run();
+        await bumpVer(env, 'ui');
         return json({ ok: true, reset: true });
       } catch (e) {
         return json({ error: 'layout reset failed', detail: String(e && e.message || e).slice(0, 160) }, 500);
@@ -4216,6 +4445,7 @@ export default {
             errors.push({ id: r.id, sku: r.sku, reason: m.indexOf('UNIQUE') >= 0 ? '去重键冲突' : m.slice(0, 60) });
           }
         }
+        await bumpVer(env, 'products');
         return json({ ok: !errors.length, dim, from, to, updated,
                       errors: errors.slice(0, 20),
                       message: '已更新 ' + updated + ' 行' + (errors.length ? '，失败 ' + errors.length + ' 行' : '') });
@@ -4240,6 +4470,7 @@ export default {
           ).bind(k, JSON.stringify(clean[k])));
         }
         await env.DB.batch(stmts);
+        await bumpVer(env, 'ui');
         return json({ ok: true, keys: keys.length });
       } catch (e) {
         return json({ error: 'styles save failed', detail: String(e && e.message || e).slice(0, 200) }, 500);
@@ -4250,6 +4481,7 @@ export default {
       try {
         await ensureStyles(env);
         await env.DB.prepare('DELETE FROM content_styles').run();
+        await bumpVer(env, 'ui');
         return json({ ok: true });
       } catch (e) {
         return json({ error: 'styles reset failed', detail: String(e && e.message || e).slice(0, 200) }, 500);
@@ -4311,6 +4543,7 @@ export default {
         await env.DB.prepare('DELETE FROM content_drafts WHERE page=? AND locale=?')
           .bind(PAGE, loc).run();
         const autoSync = await autoSyncTranslations(env, loc, before, after);
+        await bumpVer(env, 'ui');
         return json({ ok: true, locale: loc, published: Object.keys(clean).length,
                       version, unchanged: !changed, autoSync });
       } catch (e) {
@@ -4346,6 +4579,7 @@ export default {
         const newV = changed
           ? await saveVersion(env, clean, '回滚到 v' + v, loc)
           : null;
+        await bumpVer(env, 'ui');
         return json({ ok: true, locale: loc, restoredFrom: v, version: newV, unchanged: !changed });
       } catch (e) {
         return json({ error: 'rollback failed', detail: String(e && e.message || e).slice(0, 200) }, 500);
@@ -4467,6 +4701,7 @@ export default {
           ? await saveVersion(env, after, String((body && body.note) || '').slice(0, 120) || '保存文案', loc)
           : null;
         const autoSync = await autoSyncTranslations(env, loc, before, after);
+        await bumpVer(env, 'ui');
         return json({ ok: true, locale: loc, saved: keys.length, version, unchanged: !changed, autoSync });
       } catch (e) {
         return json({ error: 'save failed', detail: String(e && e.message || e).slice(0, 200) }, 500);
@@ -4481,6 +4716,7 @@ export default {
       try {
         await ensureProducts(env);
         const r = await upsertProduct(env, item);
+        await bumpVer(env, 'products');
         return json({ ok: true, id: r.id, action: r.action, adopted: !!r.adopted, ukey: item.ukey });
       } catch (e) {
         return json({ error: 'save failed', detail: String(e && e.message || e).slice(0, 160) }, 500);
@@ -4510,6 +4746,7 @@ export default {
         const map = new Map();
         for (const it of clean) map.set(it.ukey, it);
         const r = await upsertMany(env, [...map.values()]);
+        await bumpVer(env, 'products');
         return json({
           ok: true, total: items.length, valid: map.size,
           created: r.created, updated: r.updated, unchanged: r.unchanged, adopted: r.adopted,
@@ -4543,6 +4780,7 @@ export default {
         try { await env.DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_products_ukey ON products(ukey)').run(); }
         catch (e) { indexed = false; }
         const after = await dupeReport(env);
+        await bumpVer(env, 'products');
         return json({ ok: true, dryRun: false, removed: wouldRemove,
                       groupsAfter: after.length, indexed });
       } catch (e) {
@@ -4655,6 +4893,7 @@ export default {
           await env.DB.prepare("UPDATE products SET name=?, category=?, ukey=?, updated_at=datetime('now') WHERE id=?")
             .bind(name, category, newKey, id).run();
         }
+        await bumpVer(env, 'products');
         return json({ ok: true, action: 'updated' });
       } catch (e) {
         const msg = String(e && e.message || e);
@@ -4680,6 +4919,7 @@ export default {
         await env.DB.prepare(
           "INSERT INTO settings (key, value) VALUES ('hero_img', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
         ).bind(image).run();
+        await bumpVer(env, 'ui');
         return json({ ok: true });
       } catch (e) {
         return json({ error: 'save failed', detail: String(e && e.message || e).slice(0, 120) }, 500);
@@ -4706,10 +4946,13 @@ export default {
           return json({ error: 'invalid image' }, 400);
         s.cap = String((s && s.cap) || '').slice(0, 60);
       }
+      const snapsJson = JSON.stringify(list);
+      if (snapsJson.length > 1024 * 1024) return json({ error: 'snaps total too large (max 1MB)' }, 400);
       try {
         await env.DB.prepare(
           "INSERT INTO settings (key, value) VALUES ('snaps', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
-        ).bind(JSON.stringify(list)).run();
+        ).bind(snapsJson).run();
+        await bumpVer(env, 'ui');
         return json({ ok: true, count: list.length });
       } catch (e) {
         return json({ error: 'save failed', detail: String(e && e.message || e).slice(0, 120) }, 500);
@@ -4747,6 +4990,7 @@ export default {
         await env.DB.prepare(
           "INSERT INTO settings (key, value) VALUES ('snaps_layout', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
         ).bind(JSON.stringify(payload)).run();
+        await bumpVer(env, 'ui');
         return json({ ok: true, count: clean.length });
       } catch (e) {
         return json({ error: 'save failed', detail: String(e && e.message || e).slice(0, 120) }, 500);
@@ -4816,6 +5060,7 @@ export default {
       if (!Number.isInteger(id) || id <= 0) return json({ error: 'invalid id' }, 400);
       try {
         await env.DB.prepare('DELETE FROM products WHERE id = ?').bind(id).run();
+        await bumpVer(env, 'products');
         return json({ ok: true });
       } catch (e) {
         return json({ error: 'delete failed' }, 500);
