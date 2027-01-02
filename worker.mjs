@@ -989,7 +989,7 @@ async function putCache(ckey, resp, env, url) {
   // KV 全局快照（serve-stale）：跨 colo 共享，D1 穿透频率从「每 colo 每窗口」
   // 降到「全局每 KV_TTL 一次」。额度爆了也照常回吐旧数据 → 站点不空、无重试风暴。
   try {
-    if (env && env.KV && url) {
+    if (env && env.KV && url && kvWorthIt(url.pathname)) {
       await env.KV.put(kvKey(url, await verFor(env, url.pathname)), body0, { expirationTtl: KV_TTL,
         metadata: { ct: resp.headers.get('Content-Type') || 'application/json' } });
     }
@@ -1008,7 +1008,7 @@ async function putSsrCache(ckey, resp, env, url) {
     await caches.default.put(ckey, new Response(body0, { status: resp.status, headers: h }));
   } catch (e) {}
   try {
-    if (env && env.KV && url) {
+    if (env && env.KV && url && kvWorthIt(url.pathname)) {
       await env.KV.put(kvKey(url, await verFor(env, url.pathname)), body0, { expirationTtl: SSR_KV_TTL,
         metadata: { ct: 'text/html; charset=utf-8' } });
     }
@@ -1017,6 +1017,19 @@ async function putSsrCache(ckey, resp, env, url) {
 }
 // KV 键同样归一化，与 anonCacheKey 口径一致（去追踪参数）
 function kvKey(url, v) { return "g:" + (v || 'ui:0') + ":" + url.pathname + "?" + canonicalQuery(url); }
+// 2027-01-02 KV 写额度守卫：免费档 KV 写仅 1000/天，而 KV 快照键基数 = 唯一 URL 数。
+// 3681 个 PDP 长尾被爬虫逐个扫 → 每个新 URL 一条 KV 写 → 半天写爆（今日 50% 预警即
+// 此因）。KV serve-stale 兜底只对「少数贵键」有意义（全表扫的目录/sitemap/类目页）；
+// PDP 单次读已被 01-02 修复压到个位数，colo 缓存足够，不必全局快照。
+// ⇒ 只给低基数高价值键写 KV，其余（/p/、/blog/* 等长尾）colo-only，杜绝写爆。
+function kvWorthIt(p) {
+  if (!p) return false;
+  if (p === '/sitemap.xml' || p === '/sitemap') return true;   // 单次 ~9000 行，贵
+  if (/^\/api\/(products|display|seo)/.test(p)) return true;   // 目录全表扫，键少
+  if (/^\/c\//.test(p)) return true;                           // 类目页：几十个
+  if (p === '/' || p === '') return true;                      // 首页
+  return false;                                                // /p/ 等长尾：不写 KV
+}
 // 从 colo 缓存读（命中即返回，不再打 D1）
 async function matchCache(ckey) {
   if (!ckey) return null;
@@ -1025,6 +1038,7 @@ async function matchCache(ckey) {
 // KV 全局快照读（serve-stale 兜底 + 回填 colo）
 async function matchKv(env, url, ckey) {
   if (!env || !env.KV || !ckey) return null;
+  if (!kvWorthIt(url && url.pathname)) return null;   // 长尾键不再写 KV，读也跳过
   try {
     const v = await env.KV.getWithMetadata(kvKey(url, await verFor(env, url.pathname)), { type: 'text' });
     if (v == null || typeof v.value !== 'string') return null;
