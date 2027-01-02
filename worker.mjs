@@ -2258,13 +2258,20 @@ async function renderProductPage(env, slug) {
     galleryImgs = (g.results || []).map(x => absImage(x.url)).filter(Boolean);
   } catch (e) { galleryImgs = []; }
   // 2026-12-21 同产品组图：parent_sku 组内全部花色图（一产品一组图，绝不串产品）
+  // 2027-01-02 D1 读放大修复：原 (parent_sku=? OR sku=?) 无法用索引（ORDER BY 阻碍
+  // OR-optimization）→ 每次 PDP 渲染全表扫 3307 行，24h 11.1M rows read 触发免费
+  // 额度（5M/天）预警。拆成两个等值分支 UNION ALL，各自命中 idx_products_parent /
+  // idx_products_sku，读行数 3307→~5。
   let groupRows = [];
   try {
     const grpKey = String(p.parent_sku || p.sku || '').trim();
     if (grpKey) {
       const g2 = await env.DB.prepare(
-        'SELECT sku, name, image FROM products WHERE (parent_sku=? OR sku=?) AND image IS NOT NULL AND image<>\'\' ORDER BY sku LIMIT 9'
-      ).bind(grpKey, grpKey).all();
+        'SELECT sku, name, image FROM products WHERE parent_sku=? AND image IS NOT NULL AND image<>\'\' ' +
+        'UNION ALL SELECT sku, name, image FROM products WHERE sku=? AND (parent_sku IS NULL OR parent_sku<>?) ' +
+        'AND image IS NOT NULL AND image<>\'\' ' +
+        'ORDER BY sku LIMIT 9'
+      ).bind(grpKey, grpKey, grpKey).all();
       groupRows = g2.results || [];
     }
   } catch (e) { groupRows = []; }
